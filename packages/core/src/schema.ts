@@ -1,0 +1,427 @@
+/**
+ * The shared contract: what a book, its visual bible and its scenes look like.
+ *
+ * Three layers, from slow to fast:
+ *   bible   – decided once per book and grown as chapters are read. It is why a
+ *             character looks the same in chapter 1 and chapter 40.
+ *   scene   – where, when, who, and what mood.
+ *   beat    – one line of text with its camera, acting and effects.
+ */
+import {
+  ACCESSORIES, AGES, ARTS, BACKDROPS, BEARDS, BUILDS, CULTURES, EMOTIONS, FIGURES, FLORA, FX, HAIRS, HEADWEARS, HELD, LANDFORMS, LAYOUTS,
+  MARKS, MOODS, MOVES, OUTFITS, POSES, ROOMS, SHOTS, SPECIES, STRUCTURES, SURFACES, TIMES, TRAITS, WATERS, WEATHERS,
+  type ArtId, type Entry,
+} from './catalog.ts';
+import { anyOf, bool, color, int, list, num, obj, oneOf, ref, str, type Infer } from './tolerant.ts';
+
+/** Which layer of reality a scene belongs to. Each one is drawn with its own art direction. */
+export const REGISTERS = {
+  now: { label: 'Presente' },
+  memory: { label: 'Recuerdo', hint: 'flashback' },
+  dream: { label: 'Sueño', hint: 'dream, vision, hallucination, inner world' },
+  tale: { label: 'Leyenda', hint: 'a story told by a character, myth, document' },
+} satisfies Record<string, Entry>;
+export type RegisterId = keyof typeof REGISTERS;
+
+/* ------------------------------------------------------------------ */
+/* Bible                                                               */
+/* ------------------------------------------------------------------ */
+
+export const CharacterDesign = obj(
+  {
+    id: ref('short id'),
+    name: str(60),
+    aliases: list(str(40), 8),
+    role: str(140),
+    species: oneOf(SPECIES, 'human', 'species'),
+    figure: oneOf(FIGURES, 'neutral', 'figure'),
+    age: oneOf(AGES, 'adult', 'age'),
+    build: oneOf(BUILDS, 'average', 'build'),
+    height: num(0.4, 3, 1),
+    skin: color('#d9a883'),
+    eyes: color('#4a3426'),
+    hair: oneOf(HAIRS, 'short', 'hair'),
+    hairColor: color('#2b1d14'),
+    beard: oneOf(BEARDS, 'none', 'beard'),
+    outfit: oneOf(OUTFITS, 'tunic', 'outfit'),
+    colors: list(color('#6b5a48'), 3),
+    headwear: oneOf(HEADWEARS, 'none', 'headwear'),
+    accessories: list(anyOf(ACCESSORIES, 'accessory'), 3),
+    traits: list(anyOf(TRAITS, 'trait'), 4),
+    held: oneOf(HELD, 'none', 'held'),
+    pitch: num(-1, 1, 0),
+    pace: num(-1, 1, 0),
+  },
+  {
+    aliases: 'other names the text uses for them',
+    role: 'who they are, one short phrase',
+    height: '1 = average for their age',
+    colors: 'main, secondary, accent of the clothes (for creatures: coat, belly, markings)',
+    held: 'what they usually carry',
+    pitch: 'voice: -1 deep, 1 high',
+    pace: 'voice: -1 slow, 1 fast',
+  },
+);
+export type CharacterDesign = Infer<typeof CharacterDesign>;
+
+export const LocationDesign = obj(
+  {
+    id: ref('short id'),
+    name: str(80),
+    inside: bool(false),
+    room: oneOf(ROOMS, 'living-room', 'room'),
+    land: oneOf(LANDFORMS, 'plain', 'land'),
+    ground: anyOf(SURFACES, 'ground'),
+    water: oneOf(WATERS, 'none', 'water'),
+    backdrop: oneOf(BACKDROPS, 'hills', 'backdrop'),
+    flora: list(anyOf(FLORA, 'flora'), 4),
+    culture: oneOf(CULTURES, 'rustic', 'culture'),
+    layout: oneOf(LAYOUTS, 'none', 'layout'),
+    structures: list(anyOf(STRUCTURES, 'structure'), 4),
+    ruined: bool(false),
+    props: list(str(60, '', 'prop'), 10),
+    colors: list(color('#8a7a5a'), 4),
+  },
+  {
+    inside: 'true = a room (uses room); false = outdoors (uses land, water, backdrop, flora, layout, structures)',
+    ground: 'also the floor when inside',
+    layout: 'how the structures are arranged',
+    props: 'ids from the prop list or from your own builds',
+    colors: 'the colour identity of the place: 2-4 colours',
+  },
+);
+export type LocationDesign = Infer<typeof LocationDesign>;
+
+/**
+ * A custom object sculpted by the model, one text line per part. See
+ * `blueprint.ts` for the language.
+ */
+export const BuildDesign = obj(
+  {
+    id: ref('short id'),
+    name: str(60),
+    kind: oneOf({ prop: { label: 'Objeto' }, landmark: { label: 'Hito' } }, 'prop', '"prop" | "landmark"'),
+    parts: list(str(240, '', 'line'), 60),
+  },
+  { kind: 'prop = furniture or object size; landmark = building size, stands behind the action' },
+);
+export type BuildDesign = Infer<typeof BuildDesign>;
+
+export const ArtPlan = obj(
+  {
+    now: oneOf(ARTS, 'watercolor', 'art'),
+    memory: oneOf(ARTS, 'pencil', 'art'),
+    dream: oneOf(ARTS, 'papercut', 'art'),
+    tale: oneOf(ARTS, 'shadow', 'art'),
+    why: str(300),
+  },
+  {
+    now: 'the main look of the book',
+    memory: 'flashbacks',
+    dream: 'dreams, visions, inner worlds',
+    tale: 'legends and stories told inside the story',
+    why: 'one sentence for the reader, in the language of the book',
+  },
+);
+export type ArtPlan = Infer<typeof ArtPlan>;
+
+export interface Bible {
+  logline: string;
+  genre: string;
+  era: string;
+  arts: ArtPlan;
+  characters: CharacterDesign[];
+  places: LocationDesign[];
+  builds: BuildDesign[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Scenes                                                              */
+/* ------------------------------------------------------------------ */
+
+const CastEntry = obj(
+  {
+    who: ref('character id'),
+    at: oneOf(MARKS, 'center', 'mark'),
+    pose: oneOf(POSES, 'stand', 'pose'),
+    feel: oneOf(EMOTIONS, 'neutral', 'emotion'),
+    held: anyOf(HELD, 'held'),
+  },
+  { held: '"" unless different from usual' },
+);
+export type CastEntry = Infer<typeof CastEntry>;
+
+const Act = obj(
+  {
+    who: ref('character id'),
+    pose: anyOf(POSES, 'pose'),
+    feel: anyOf(EMOTIONS, 'emotion'),
+    at: anyOf(MARKS, 'mark'),
+    held: anyOf(HELD, 'held'),
+  },
+  { held: 'what they take in their hands now; "none" to put it away' },
+);
+export type Act = Infer<typeof Act>;
+
+const Cue = obj(
+  {
+    line: int(-1),
+    shot: anyOf(SHOTS, 'shot'),
+    on: ref('character or prop id'),
+    move: anyOf(MOVES, 'move'),
+    acts: list(Act, 6),
+    fx: anyOf(FX, 'fx'),
+  },
+  {
+    line: 'line number where it happens',
+    shot: '"" lets the engine choose',
+    on: 'who or what the camera looks at, and where the fx appears',
+    move: '"" lets the engine choose',
+    acts: 'who changes pose, emotion, place or what they hold at this line; "" keeps what they had',
+    fx: '"" most of the time',
+  },
+);
+export type Cue = Infer<typeof Cue>;
+
+const Voice = obj({ line: int(-1), who: ref('character id') });
+
+export const SceneDirection = obj(
+  {
+    from: int(-1),
+    title: str(80),
+    place: ref('place id'),
+    time: oneOf(TIMES, 'afternoon', 'time'),
+    weather: list(anyOf(WEATHERS, 'weather'), 2),
+    mood: oneOf(MOODS, 'serene', 'mood'),
+    register: oneOf(REGISTERS, 'now', '"now" | "memory" | "dream" | "tale"'),
+    cast: list(CastEntry, 8),
+    props: list(obj({ item: str(60, '', 'prop'), at: oneOf(MARKS, 'back-left', 'mark') }), 6),
+    voices: list(Voice, 400),
+    cues: list(Cue, 80),
+  },
+  {
+    from: 'first line of the scene; it lasts until the next scene starts',
+    title: 'in the language of the book',
+    props: 'objects that matter in this scene only',
+    voices: 'speaker of every D line',
+    cues: 'camera, acting and effects; about one every 2-4 lines',
+  },
+);
+export type SceneDirection = Infer<typeof SceneDirection>;
+
+/** What the model answers after reading a stretch of a chapter. */
+export const ChapterDirection = obj(
+  {
+    newCharacters: list(CharacterDesign, 12),
+    newPlaces: list(LocationDesign, 8),
+    newBuilds: list(BuildDesign, 4),
+    scenes: list(SceneDirection, 12),
+  },
+  {
+    newCharacters: 'only people not in the bible yet',
+    newPlaces: 'only places not in the bible yet',
+    newBuilds: 'custom objects this text needs and the prop list lacks',
+  },
+);
+export type ChapterDirection = Infer<typeof ChapterDirection>;
+
+/** What the model answers after surveying the whole book. */
+export const BookSurvey = obj(
+  {
+    logline: str(400),
+    genre: str(80),
+    era: str(80),
+    arts: ArtPlan,
+    characters: list(CharacterDesign, 14),
+    places: list(LocationDesign, 8),
+    builds: list(BuildDesign, 4),
+  },
+  {
+    logline: 'one sentence without spoilers, in the language of the book',
+    genre: 'in the language of the book',
+    era: 'period and setting, in the language of the book',
+  },
+);
+export type BookSurvey = Infer<typeof BookSurvey>;
+
+/* ------------------------------------------------------------------ */
+/* Text                                                                */
+/* ------------------------------------------------------------------ */
+
+/** n = narration, d = dialogue, t = thought, b = scene break printed in the book. */
+export type LineKind = 'n' | 'd' | 't' | 'b';
+
+/** The smallest unit of text: one caption, one voice. The model annotates lines; it never rewrites them. */
+export interface Line {
+  kind: LineKind;
+  text: string;
+  /** It goes on in the paragraph of the line before: `—No —dijo Ana—. Vete.` is three lines and one paragraph. */
+  same?: true;
+}
+
+export interface Beat {
+  /** Index of the line inside its chapter. */
+  line: number;
+  kind: LineKind;
+  text: string;
+  /** Character id of the speaker, when known. */
+  who?: string;
+  shot: NonNullable<Cue['shot']>;
+  on?: string;
+  move: NonNullable<Cue['move']>;
+  acts: Act[];
+  fx?: { kind: NonNullable<Cue['fx']>; on?: string };
+}
+
+/** Timing of the recorded voice for each beat, in seconds. */
+export interface SceneAudio {
+  file: string;
+  duration: number;
+  cues: { start: number; end: number }[];
+}
+
+export interface Scene {
+  id: string;
+  chapter: number;
+  /** Position inside the chapter. */
+  index: number;
+  title: string;
+  place: string;
+  time: SceneDirection['time'];
+  weather: SceneDirection['weather'];
+  mood: SceneDirection['mood'];
+  register: RegisterId;
+  /** Overrides the art direction of the register. */
+  art?: ArtId;
+  cast: CastEntry[];
+  props: SceneDirection['props'];
+  beats: Beat[];
+  audio?: SceneAudio;
+}
+
+/* ------------------------------------------------------------------ */
+/* Library                                                             */
+/* ------------------------------------------------------------------ */
+
+export type ChapterStatus = 'idle' | 'queued' | 'directing' | 'voicing' | 'ready' | 'error';
+
+export interface ChapterInfo {
+  title: string;
+  lines: number;
+  words: number;
+  status: ChapterStatus;
+  /** Scenes that can already be watched. */
+  scenes: string[];
+  /** Another number whenever anything in them changes. */
+  edition: number;
+  /** Scenes that already have a recorded voice. */
+  voiced: number;
+  /** 0..1 while directing or voicing. */
+  progress?: number;
+  error?: string;
+  /** Something the reader should know although the chapter works. */
+  notice?: string;
+}
+
+export interface BookInfo {
+  id: string;
+  title: string;
+  author: string;
+  language: string;
+  format: BookFormat;
+  createdAt: string;
+  words: number;
+  cover: Cover | null;
+  chapters: ChapterInfo[];
+  /** Null until the book has been surveyed. */
+  bible: Bible | null;
+  surveying?: boolean;
+  narrator: NarratorVoice;
+  usage: Usage;
+}
+
+export type BookFormat = 'pdf' | 'epub' | 'text' | 'demo';
+
+/** The cover printed in the book or, when it has none, a picture taken from its own stage. */
+export interface Cover {
+  from: 'book' | 'stage';
+  version: number;
+}
+
+export type NarratorVoice = 'low' | 'high';
+
+/** What directing the book has cost so far. */
+export interface Usage {
+  calls: number;
+  input: number;
+  output: number;
+}
+
+export type BookSummary = Pick<BookInfo, 'id' | 'title' | 'author' | 'language' | 'format' | 'createdAt' | 'words' | 'cover'> & {
+  chapters: number;
+  chaptersReady: number;
+  scenes: number;
+  art: ArtId | null;
+};
+
+export const summarize = ({ id, title, author, language, format, createdAt, words, cover, chapters, bible }: BookInfo): BookSummary => ({
+  id, title, author, language, format, createdAt, words, cover,
+  chapters: chapters.length,
+  chaptersReady: chapters.filter(chapter => chapter.scenes.length > 0).length,
+  scenes: chapters.reduce((sum, chapter) => sum + chapter.scenes.length, 0),
+  art: bible?.arts.now ?? null,
+});
+
+export type LibraryEvent =
+  | { type: 'book'; book: BookInfo }
+  | { type: 'removed'; id: string }
+  | { type: 'settings'; settings: Settings };
+
+/** What the reading page needs of one chapter. */
+export interface ChapterContent {
+  lines: Line[];
+  scenes: Scene[];
+}
+
+export const PROVIDERS = {
+  'claude-cli': { label: 'Claude Code', hint: 'Usa la sesión de Claude Code de este equipo' },
+  'claude-api': { label: 'API de Claude', hint: 'Usa tu cuenta de la API de Anthropic, con sesión o con clave' },
+  openrouter: { label: 'OpenRouter', hint: 'Cualquier modelo de OpenRouter, con tu clave' },
+  lmstudio: { label: 'LM Studio', hint: 'Un modelo local: el libro no sale de este equipo' },
+  none: { label: 'Sin IA', hint: 'Dirección automática por palabras clave, limitada pero inmediata' },
+} satisfies Record<string, Entry>;
+export type ProviderId = keyof typeof PROVIDERS;
+
+export type Effort = 'low' | 'medium' | 'high';
+
+export interface Settings {
+  provider: ProviderId;
+  /** Empty = the provider's default. */
+  model: string;
+  effort: Effort;
+  /** Record voices after directing a chapter. */
+  voices: boolean;
+  /** Direct the next chapter while one is being watched. */
+  ahead: boolean;
+}
+
+export interface ProviderStatus {
+  id: ProviderId;
+  ready: boolean;
+  /** Why it is not ready, or which model it would use. */
+  detail: string;
+  models: string[];
+}
+
+export interface VoiceBankInfo {
+  language: string;
+  name: string;
+  speakers: number;
+}
+
+/** Everything the interface needs to know about the machine it runs on. */
+export interface AppState {
+  settings: Settings;
+  providers: ProviderStatus[];
+  voices: VoiceBankInfo[];
+}
