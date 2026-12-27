@@ -71,7 +71,8 @@ Respond with a single JSON object matching this exact structure (no markdown, no
   "environment": {
     "description": "...",
     "terrain": "mountain_peak|forest_clearing|temple_hall|cave|village_street|throne_room|battlefield|library|garden|dungeon|open_field",
-    "lighting": { "type": "dawn|day|dusk|night|mystical|ominous", "intensity": 0.0-2.0, "directionalAngle": 0-360 },
+    "lighting": { "type": "dawn|day|dusk|night|mystical|ominous", "intensity": 0.8-1.5, "directionalAngle": 0-360 },
+    "skybox": "clear_day|sunset|sunrise|night_stars|overcast|stormy|mystical_aurora|blood_red|moonlit",
     "props": [{ "type": "tree|rock|pillar|altar|torch|lantern|gate", "position": {"x":0,"y":0,"z":0}, "scale": 1.0 }],
     "skyColor": "#hex",
     "ambientColor": "#hex"

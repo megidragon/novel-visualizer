@@ -31,6 +31,17 @@ export interface PropPlacement {
   scale: number;
 }
 
+export type SkyboxType =
+  | 'clear_day'
+  | 'sunset'
+  | 'sunrise'
+  | 'night_stars'
+  | 'overcast'
+  | 'stormy'
+  | 'mystical_aurora'
+  | 'blood_red'
+  | 'moonlit';
+
 export interface EnvironmentSpec {
   description: string;
   terrain: TerrainType;
@@ -38,6 +49,7 @@ export interface EnvironmentSpec {
   props: PropPlacement[];
   skyColor: string;
   ambientColor: string;
+  skybox?: SkyboxType;
 }
 
 export interface CharacterAppearance {

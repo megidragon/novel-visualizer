@@ -2,6 +2,7 @@ export type {
   Vec3,
   StyleTheme,
   TerrainType,
+  SkyboxType,
   LightingSpec,
   PropPlacement,
   EnvironmentSpec,

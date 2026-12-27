@@ -7,12 +7,12 @@ interface Props {
 }
 
 const LIGHTING_PRESETS: Record<string, { ambient: string; directional: string; ambientIntensity: number }> = {
-  dawn: { ambient: '#ffd4a3', directional: '#ff8c42', ambientIntensity: 0.4 },
-  day: { ambient: '#ffffff', directional: '#fffae6', ambientIntensity: 0.6 },
-  dusk: { ambient: '#d4789c', directional: '#ff6b35', ambientIntensity: 0.3 },
-  night: { ambient: '#1a1a3e', directional: '#4a4a8a', ambientIntensity: 0.2 },
-  mystical: { ambient: '#6b4c9a', directional: '#d4a3ff', ambientIntensity: 0.35 },
-  ominous: { ambient: '#1a0a2e', directional: '#4a2a6a', ambientIntensity: 0.15 },
+  dawn: { ambient: '#ffe0b0', directional: '#ff9955', ambientIntensity: 0.7 },
+  day: { ambient: '#ffffff', directional: '#fffae6', ambientIntensity: 1.0 },
+  dusk: { ambient: '#e08a60', directional: '#ff6b35', ambientIntensity: 0.6 },
+  night: { ambient: '#3a3a6e', directional: '#6a6aaa', ambientIntensity: 0.4 },
+  mystical: { ambient: '#9070c0', directional: '#d4a3ff', ambientIntensity: 0.65 },
+  ominous: { ambient: '#3a1a4e', directional: '#6a3a8a', ambientIntensity: 0.35 },
 };
 
 export default function SceneLighting({ spec, style }: Props) {
@@ -23,23 +23,30 @@ export default function SceneLighting({ spec, style }: Props) {
     return [Math.cos(angle) * 8, 8, Math.sin(angle) * 8] as [number, number, number];
   }, [spec.directionalAngle]);
 
-  const ambientColor = style === 'xinxia'
-    ? preset.ambient
-    : spec.type === 'mystical' || spec.type === 'ominous'
-      ? preset.ambient
-      : '#2a2a4e';
+  const intensity = Math.max(spec.intensity, 0.5); // minimum intensity floor
 
   return (
     <>
-      <ambientLight color={ambientColor} intensity={preset.ambientIntensity * spec.intensity} />
+      <ambientLight color={preset.ambient} intensity={preset.ambientIntensity * intensity} />
       <directionalLight
         position={dirPos}
         color={preset.directional}
-        intensity={spec.intensity}
+        intensity={intensity * 1.2}
         castShadow
       />
-      {style === 'mysterious' && (
-        <fog attach="fog" args={['#0a0a1a', 8, 25]} />
+      {/* Fill light from opposite side to reduce harsh shadows */}
+      <directionalLight
+        position={[-dirPos[0] * 0.5, 4, -dirPos[2] * 0.5]}
+        color={preset.ambient}
+        intensity={intensity * 0.3}
+      />
+      <hemisphereLight
+        color={preset.directional}
+        groundColor={style === 'xinxia' ? '#5a3a1a' : '#1a1a2e'}
+        intensity={0.3}
+      />
+      {style === 'mysterious' && spec.type !== 'day' && (
+        <fog attach="fog" args={['#0a0a1a', 12, 30]} />
       )}
     </>
   );

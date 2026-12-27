@@ -9,6 +9,7 @@ import ProceduralCharacter from './characters/ProceduralCharacter.js';
 import PropFactory from './props/PropFactory.js';
 import DialogueBubbleManager from './dialogue/DialogueBubbleManager.js';
 import ParticleSystem from './effects/ParticleSystem.js';
+import Skybox from './Skybox.js';
 
 interface Props {
   scene: SceneSpec;
@@ -35,6 +36,7 @@ export default function SceneCanvas({ scene, currentTime }: Props) {
         far={200}
       />
       <CameraSetup />
+      <Skybox type={scene.environment.skybox} skyColor={scene.environment.skyColor} />
       <SceneLighting spec={scene.environment.lighting} style={scene.style} />
       <EnvironmentFactory spec={scene.environment} style={scene.style} />
       {scene.environment.props.map((prop, i) => (
