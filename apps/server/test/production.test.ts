@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import type { BookInfo, Scene, Settings } from '@nv/core';
 import { ModelError, type Model } from '../src/ai/index.ts';
 import { createApi } from '../src/api.ts';
+import { changeSettings } from '../src/config.ts';
 import { Library } from '../src/library.ts';
 import { Producer } from '../src/producer.ts';
 import type { Recorder } from '../src/voices/index.ts';
@@ -37,7 +38,7 @@ async function studio(model: Model | (() => Promise<Model>) = scripted(answer), 
       return { file: `${path.basename(target)}.wav`, duration: 9, cues: scene.beats.map((_, i) => ({ start: i, end: i + 1 })) };
     },
   };
-  let settings: Settings = { provider: 'none', model: '', effort: 'low', voices: true, ahead: true };
+  let settings: Settings = { provider: 'none', model: '', effort: 'low', voices: true, ahead: true, custom: [] };
   const producer = new Producer({ library, recorder, settings: () => settings, open: typeof model === 'function' ? model : async () => model });
   const api = createApi({ library, producer, recorder, settings: { get: () => settings, set: async change => (settings = { ...settings, ...(change as Partial<Settings>) }) } });
   const idle = async (): Promise<void> => {
@@ -223,4 +224,146 @@ test('the server only listens to its own pages and refuses what it cannot read',
   const book = (await (await s.api.request('/api/books', upload(1))).json()) as BookInfo;
   for (const url of [`/api/books/${book.id}/audio/..%2Fbook.json`, `/api/books/${book.id}/chapters/7`]) assert.equal((await s.api.request(url)).status, 404);
   assert.equal((await s.api.request(`/api/books/${book.id}/cover`, { method: 'PUT', body: 'x', headers: { 'content-type': 'image/png' } })).status, 409);
+});
+
+test('services of the reader are added, changed and removed, and nobody is left waiting for one that is gone', async () => {
+  const s = await studio(), book = s.library.get(((await (await s.api.request('/api/books', upload(1))).json()) as BookInfo).id) as BookInfo;
+  let now: Settings = { provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] };
+  const recorder = { voices: [], speaks: () => false, record: async () => null };
+  const api = createApi({ library: s.library, producer: new Producer({ library: s.library, recorder, settings: () => now, open: async () => null }), recorder, settings: { get: () => now, set: async value => (now = changeSettings(value, now)) } });
+  const add = (value: object) => api.request('/api/providers', { method: 'POST', body: JSON.stringify(value) });
+
+  const wrong = await add({ name: 'Mío', url: 'nada de nada', model: 'm' });
+  assert.deepEqual([wrong.status, now.custom], [400, []]);
+  assert.match(((await wrong.json()) as { error: string }).error, /dirección/);
+  await add({ name: 'Mío', url: 'http://127.0.0.1:9', model: 'm' });
+  const [{ id }] = now.custom;
+  await add({ id, name: 'Mío', url: 'http://127.0.0.1:9', model: 'otro' });
+  assert.deepEqual(now.custom, [{ id, name: 'Mío', url: 'http://127.0.0.1:9/v1', model: 'otro' }]);
+
+  await api.request('/api/settings', { method: 'PUT', body: JSON.stringify({ provider: id, custom: [] }) });
+  assert.deepEqual([now.provider, now.custom.length], [id, 1], 'the settings page does not touch the list');
+  await api.request(`/api/books/${book.id}`, { method: 'PATCH', body: JSON.stringify({ director: { provider: id } }) });
+  assert.equal(book.director?.provider, id);
+  assert.equal((await api.request('/api/providers/custom-nadie', { method: 'DELETE' })).status, 404);
+  await api.request(`/api/providers/${id}`, { method: 'DELETE' });
+  assert.deepEqual([now.custom, book.director], [[], null]);
+  assert.notEqual(now.provider, id);
+});
+
+const load = async (s: Awaited<ReturnType<typeof studio>>, chapters?: number, paragraphs?: number): Promise<BookInfo> =>
+  s.library.get(((await (await s.api.request('/api/books', upload(chapters, paragraphs))).json()) as BookInfo).id) as BookInfo;
+
+test('as many chapters as asked for, in order, and each book with its own AI', async () => {
+  const asked: string[] = [];
+  const s = await studio();
+  const producer = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), open: async ({ provider, model, effort }) => { asked.push(`${provider}/${model}/${effort}`); return scripted(answer); } });
+  const api = createApi({ library: s.library, producer, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: { get: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), set: async () => { throw new Error('no'); } } });
+  const idle = async (): Promise<void> => { while (producer.busy) await new Promise(resolve => setTimeout(resolve, 5)); };
+  const book = await load(s, 5), other = await load(s, 1), status = (): string[] => book.chapters.map(c => c.status);
+  const patch = (director: unknown) => api.request(`/api/books/${book.id}`, { method: 'PATCH', body: JSON.stringify({ director }) });
+
+  await patch({ provider: 'claude-cli', model: 'opus', effort: 'high' });
+  assert.deepEqual(book.director, { provider: 'claude-cli', model: 'opus', effort: 'high' });
+  producer.direct(book, 1);
+  await idle();
+  await api.request(`/api/books/${book.id}/direct`, post({ count: 2 }));
+  await idle();
+  assert.deepEqual(status(), ['ready', 'ready', 'ready', 'idle', 'idle'], 'the ones that are done do not count');
+  producer.direct(other, 0);
+  await idle();
+  assert.deepEqual(asked, ['claude-cli/opus/high', 'claude-cli/opus/high', 'claude-cli/opus/high', 'none//low']);
+
+  await patch({ provider: 'claude-api' });
+  assert.deepEqual(book.director, { provider: 'claude-api', model: '', effort: 'high' }, 'the model of one provider means nothing to another');
+  await patch({ provider: 'nadie', effort: 7 });
+  assert.deepEqual(book.director, { provider: 'claude-api', model: '', effort: 'high' });
+  await patch(null);
+  assert.equal(book.director, null);
+
+  await api.request(`/api/books/${book.id}/direct`, post({ count: 50 }));
+  assert.deepEqual(status().slice(3), ['directing', 'queued']);
+  await api.request(`/api/books/${book.id}/stop`, post());
+  await idle();
+  assert.deepEqual(status(), ['ready', 'ready', 'ready', 'idle', 'idle']);
+  for (const count of [0, -1, 1.5, 'x', undefined]) assert.equal((await api.request(`/api/books/${book.id}/direct`, post({ count }))).status, 400);
+});
+
+test('when an AI fails, only what was waiting for it stops', async () => {
+  const s = await studio(async () => scripted(answer));
+  const producer = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'lmstudio', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), open: async ({ provider }) => { if (provider === 'lmstudio') throw new ModelError('setup', 'Cerrado.'); return scripted(answer); } });
+  const [a, b] = [await load(s, 3), await load(s, 2)];
+  b.director = { provider: 'claude-cli', model: '', effort: 'low' };
+  a.chapters[1].status = 'error';
+  a.chapters[1].error = 'Se quedó a medias.';
+  producer.directNext(a, 3);
+  producer.directNext(b, 2);
+  while (producer.busy) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(a.chapters.map(c => [c.status, c.error]), [['error', 'Cerrado.'], ['error', 'Se quedó a medias.'], ['idle', undefined]]);
+  assert.deepEqual(b.chapters.map(c => c.status), ['ready', 'ready']);
+});
+
+test('another index: equal chapters keep what they had, and there is a way back', async () => {
+  let plan = (prompt: string): string => { void prompt; return ''; };
+  const s = await studio(scripted(question => (question.name === 'book_contents' ? plan(question.prompt) : answer(question))));
+  const book = await load(s, 3), dir = path.join(s.folder, book.id), entries = (prompt: string): { line: number; title: string; story: boolean }[] => [...prompt.matchAll(/^(\d+) #1 (Capítulo \d)/gm)].map(([, line, title]) => ({ line: Number(line), title, story: true }));
+  assert.equal(book.index.from, 'headings');
+  s.producer.directNext(book, 3);
+  await s.idle();
+  const before = structuredClone(book), audio = (await readdir(path.join(dir, 'audio'))).sort();
+
+  // The second chapter goes on inside the first one.
+  plan = prompt => JSON.stringify({ chapters: entries(prompt).filter((_, i) => i !== 1) });
+  assert.equal((await s.api.request(`/api/books/${book.id}/index`, post())).status, 202);
+  assert.equal((await s.api.request(`/api/books/${book.id}/index`, post())).status, 409, 'one at a time');
+  s.producer.direct(book, 0, true);
+  assert.equal(book.chapters[0].status, 'ready', 'nobody touches a book whose chapters are about to change');
+  await s.idle();
+  assert.deepEqual([book.index.from, book.index.by, book.index.left, book.index.undo, book.index.progress, book.index.error], ['ai', 'de mentira', 0, true, undefined, undefined]);
+  assert.deepEqual(book.chapters.map(c => [c.title, c.status, c.scenes[0]]), [['Capítulo 1', 'idle', undefined], ['Capítulo 3', 'ready', 'c2s1']]);
+  assert.deepEqual((await s.library.scenes(book, 1)).map(scene => [scene.chapter, scene.audio !== undefined]), [[1, true], [1, true]]);
+  assert.equal(book.words, before.words + 2, 'the title of the second chapter is now part of the first');
+  assert.ok(book.chapters.every(c => c.edition > Math.max(...before.chapters.map(old => old.edition))));
+  assert.deepEqual((await readdir(path.join(dir, 'audio'))).sort(), audio);
+
+  // It survives a restart, and so does the way back.
+  const again = await studio(scripted(answer), s.folder), copy = again.library.get(book.id)!;
+  assert.deepEqual(copy, JSON.parse(JSON.stringify(book)));
+  assert.equal((await again.api.request(`/api/books/${book.id}/index/undo`, post())).status, 200);
+  assert.deepEqual([copy.index.from, copy.chapters.map(c => [c.title, c.status, c.voiced])], ['headings', before.chapters.map(c => [c.title, c.status, c.voiced])]);
+  assert.equal((await again.library.scenes(copy, 1)).length, before.chapters[1].scenes.length);
+  await again.library.undoIndex(copy);
+  assert.deepEqual([copy.index.from, copy.chapters.length], ['ai', 2]);
+  await again.library.settle();
+
+  // A failure leaves everything as it was. A third index forgets the first one.
+  plan = () => '{"chapters":[]}';
+  await s.producer.index(book);
+  assert.match(book.index.error ?? '', /sin contenido/);
+  assert.equal(book.chapters.length, 2);
+  plan = prompt => JSON.stringify({ chapters: entries(prompt).slice(0, 1) });
+  await s.producer.index(book);
+  await s.idle();
+  assert.deepEqual(book.chapters.map(c => c.title), ['Capítulo 1']);
+  assert.deepEqual((await readdir(dir)).filter(name => /^(?:text|scenes)/.test(name)).sort(), ['scenes-1', 'scenes-2', 'text-1', 'text-2']);
+  assert.ok((await readdir(path.join(dir, 'audio'))).length < audio.length, 'and the recordings nobody uses any more');
+});
+
+test('looking for chapters can be stopped, and needs an AI', async () => {
+  const s = await studio({ label: 'lento', small: false, ask: question => new Promise((_, reject) => question.signal?.addEventListener('abort', () => reject(question.signal?.reason))) });
+  const book = await load(s);
+  void s.producer.index(book);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(book.index.progress, 0);
+  await s.api.request(`/api/books/${book.id}/stop`, post());
+  await s.idle();
+  assert.deepEqual(book.index, { from: 'headings', edition: 0 });
+  const none = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), open: async () => null });
+  await none.index(book);
+  assert.match(book.index.error ?? '', /Hace falta una IA/);
+
+  // Books from before the whole file was kept.
+  await rm(path.join(s.folder, book.id, 'source.json'));
+  const source = await s.library.source(book);
+  assert.deepEqual(source.filter(line => line.added).map(line => line.text), book.chapters.map(c => c.title));
 });

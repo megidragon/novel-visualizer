@@ -7,7 +7,7 @@ import { getRequestListener } from '@hono/node-server';
 import type { Settings } from '@nv/core';
 import { bestProvider } from './ai/index.ts';
 import { createApi } from './api.ts';
-import { defaultSettings, envProvider, HOST, LIBRARY_DIR, PORT, readSettings, WEB_DIR } from './config.ts';
+import { changeSettings, defaultSettings, envProvider, HOST, LIBRARY_DIR, PORT, readSettings, WEB_DIR } from './config.ts';
 import { openDemo } from './demo/index.ts';
 import { read, save } from './disk.ts';
 import { sendFile } from './files.ts';
@@ -31,10 +31,7 @@ async function openSettings(): Promise<{ get(): Settings; set(change: unknown): 
   return {
     get: () => current,
     async set(change) {
-      const next = readSettings(change, current);
-      // A model name means nothing to another provider.
-      if (next.provider !== current.provider && !(change as { model?: unknown }).model) next.model = defaultSettings(next.provider).model;
-      current = next;
+      current = changeSettings(change, current);
       await save(settingsFile, JSON.stringify(current, null, 2));
       return current;
     },

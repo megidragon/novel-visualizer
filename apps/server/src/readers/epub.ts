@@ -1,7 +1,7 @@
 /** EPUB: a zip of web pages, with a list of the order to read them in and a table of contents. */
 import { strFromU8, unzipSync } from 'fflate';
 import { HTMLElement, NodeType, parse, type Node } from 'node-html-parser';
-import { ITALIC_OFF, ITALIC_ON } from '@nv/core';
+import { ITALIC_OFF, ITALIC_ON, type IndexSource } from '@nv/core';
 import { bare, byHeadings, guessLanguage, isBackMatter, polish, tidy, UnreadableBook, wordsIn, type Block, type RawBook, type RawChapter } from './book.ts';
 
 const BLOCKS = new Set(['p', 'div', 'section', 'article', 'main', 'blockquote', 'li', 'ul', 'ol', 'dl', 'dt', 'dd', 'pre', 'figure', 'figcaption', 'header', 'footer', 'center', 'address', 'hgroup', 'table', 'tr', 'td', 'th', 'tbody', 'body', 'aside']);
@@ -56,24 +56,26 @@ export function readEpub(bytes: Uint8Array): RawBook {
   if (!spine.length) spine.push(...Object.keys(files).filter(k => /\.x?html?$/i.test(k)).sort());
 
   // Everything as one long list of blocks, remembering where files and anchors are.
-  const blocks: Block[] = [], places = new Map<string, number>(), kinds = new Map<string, string>();
+  const blocks: Block[] = [], places = new Map<string, number>(), kinds = new Map<string, string>(), pages = new Map<string, HTMLElement>();
   for (const path of spine) {
     const page = file(path);
     if (!page) continue;
     places.set(path, blocks.length);
     const doc = parse(decode(page), { comment: false, blockTextElements: { script: false, style: false } }), body = doc.querySelector('body') ?? doc;
+    pages.set(path, body);
     kinds.set(path, `${attr(body, 'epub:type')} ${attr(body.querySelector('section') ?? body, 'epub:type')}`);
     collect(body, blocks, id => { const key = `${path}#${id}`; if (!places.has(key)) places.set(key, blocks.length); });
   }
 
-  const marks = contents(manifest, file, pack).filter(m => places.has(m.path));
+  let marks = contents(manifest, file, pack).filter(m => places.has(m.path));
+  if (marks.length < 2) marks = linked(pages) ?? marks;
   const text = (name: string): string => tidy(all(pack, name)[0]?.text ?? '');
   const sample = blocks.slice(0, 1500).map(b => b.text).join(' ').slice(0, 60000);
   const language = (text('language') || guessLanguage(sample)).slice(0, 2).toLowerCase();
-  const chapters = polish(divide(blocks, places, marks, spine, kinds), language);
+  const { list, index } = divide(blocks, places, marks, spine, kinds), chapters = polish(list, language);
   if (!chapters.length) throw new UnreadableBook('No encontré texto en este EPUB. Puede que sus páginas sean imágenes.');
   const creators = all(pack, 'creator'), author = creators.map(c => tidy(c.text)).filter(Boolean).slice(0, 2).join(', ');
-  return { title: text('title'), author, language, cover: findCover(manifest, file, pack), chapters };
+  return { title: text('title'), author, language, cover: findCover(manifest, file, pack), chapters, index, blocks };
 }
 
 /** Walks the page turning elements into paragraphs. */
@@ -145,7 +147,22 @@ function contents(manifest: Manifest, file: (path: string) => Uint8Array | undef
   return marks;
 }
 
-function divide(blocks: Block[], places: Map<string, number>, marks: Mark[], spine: string[], kinds: Map<string, string>): RawChapter[] {
+/** Some books only have a page of links at the beginning, made by hand. */
+function linked(pages: ReadonlyMap<string, HTMLElement>): Mark[] | null {
+  for (const [path, body] of pages) {
+    const marks = body.querySelectorAll('a').flatMap((a): Mark[] => {
+      const href = attr(a, 'href'), title = tidy(a.text);
+      if (!href || /^\w+:/.test(href) || !/[\p{L}\p{N}]/u.test(title)) return [];
+      const to = resolve(path, href);
+      return pages.has(to.path) && (to.path !== path || to.fragment) ? [{ ...to, title, depth: 0 }] : [];
+    });
+    // A page of notes or a chapter with links in it has much more text than links.
+    if (marks.length > 2 && marks.reduce((n, m) => n + m.title.length, 0) > tidy(body.text).length * 0.6) return marks;
+  }
+  return null;
+}
+
+function divide(blocks: Block[], places: Map<string, number>, marks: Mark[], spine: string[], kinds: Map<string, string>): { list: RawChapter[]; index: IndexSource } {
   const loose = (from: number, to: number): string[] => blocks.slice(from, to).map(b => b.text);
   const total = wordsIn(blocks.map(b => b.text));
   // Where each entry of the contents begins.
@@ -164,13 +181,14 @@ function divide(blocks: Block[], places: Map<string, number>, marks: Mark[], spi
   const largest = Math.max(0, ...listed.map(c => wordsIn(c.paragraphs)));
   if (listed.length > 1 && (largest < 16000 || largest < total * 0.4)) {
     // What comes before the first entry is the cover and the legal text, unless it is long.
-    return listed.filter((c, i) => i > 0 || starts[0] === 0 || wordsIn(c.paragraphs) > 900);
+    return { list: listed.filter((c, i) => i > 0 || starts[0] === 0 || wordsIn(c.paragraphs) > 900), index: 'contents' };
   }
-  if (blocks.some(b => b.level > 0)) { const headed = byHeadings(blocks); if (headed.filter(c => wordsIn(c.paragraphs) > 100).length > 1) return headed; }
-  return spine.filter(p => places.has(p) && !/\b(?:cover|titlepage|copyright-page|toc)\b/.test(kinds.get(p) ?? '')).map((path, i, list) => {
+  if (blocks.some(b => b.level > 0)) { const headed = byHeadings(blocks); if (headed.filter(c => wordsIn(c.paragraphs) > 100).length > 1) return { list: headed, index: 'headings' }; }
+  const files = spine.filter(p => places.has(p) && !/\b(?:cover|titlepage|copyright-page|toc)\b/.test(kinds.get(p) ?? '')).map((path, i, list) => {
     const from = places.get(path)!, to = i + 1 < list.length ? places.get(list[i + 1])! : blocks.length, first = blocks[from];
     return { title: first?.level ? bare(first.text) : '', paragraphs: loose(from, to) };
   });
+  return { list: files, index: 'none' };
 }
 
 function findCover(manifest: Manifest, file: (path: string) => Uint8Array | undefined, pack: HTMLElement): RawBook['cover'] {

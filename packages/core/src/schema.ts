@@ -244,6 +244,15 @@ export const BookSurvey = obj(
 );
 export type BookSurvey = Infer<typeof BookSurvey>;
 
+/** What the model answers after looking for the chapters in the outline of a book. */
+export const BookContents = obj({
+  chapters: list(obj(
+    { line: int(-1), title: str(140), story: bool(true) },
+    { line: 'number of the row where it starts', title: 'as the book prints it, in its language', story: 'false = not part of the story, to be left out' },
+  ), 1200),
+});
+export type BookContents = Infer<typeof BookContents>;
+
 /* ------------------------------------------------------------------ */
 /* Text                                                                */
 /* ------------------------------------------------------------------ */
@@ -323,6 +332,35 @@ export interface ChapterInfo {
   notice?: string;
 }
 
+/**
+ * Where the list of chapters came from.
+ *   contents – the table of contents of the file
+ *   headings – the titles recognised in the text
+ *   none     – neither: the text is whole, or cut into pieces
+ *   ai       – a model read an outline of the book
+ */
+export type IndexSource = 'contents' | 'headings' | 'none' | 'ai';
+
+export interface BookIndex {
+  /** Null in books loaded before this was written down. */
+  from: IndexSource | null;
+  /** Another number whenever the chapters are others. */
+  edition: number;
+  /** The model that made it. */
+  by?: string;
+  /** Words it left out because they are not part of the story. */
+  left?: number;
+  /** The one it had before is still there. */
+  undo?: boolean;
+  /** 0..1 while a model is making another one. */
+  progress?: number;
+  /** Why the last attempt did not work. */
+  error?: string;
+}
+
+/** Who directs a book. */
+export type Director = Pick<Settings, 'provider' | 'model' | 'effort'>;
+
 export interface BookInfo {
   id: string;
   title: string;
@@ -333,6 +371,9 @@ export interface BookInfo {
   words: number;
   cover: Cover | null;
   chapters: ChapterInfo[];
+  index: BookIndex;
+  /** Null = whoever is chosen in the settings. */
+  director: Director | null;
   /** Null until the book has been surveyed. */
   bible: Bible | null;
   surveying?: boolean;
@@ -341,6 +382,11 @@ export interface BookInfo {
 }
 
 export type BookFormat = 'pdf' | 'epub' | 'text' | 'demo';
+
+/** Nobody has directed it yet, or it stopped halfway. */
+export const isPending = ({ status, scenes }: ChapterInfo): boolean => status === 'error' || (status === 'idle' && !scenes.length);
+
+export const isWorking = ({ status }: ChapterInfo): boolean => status === 'queued' || status === 'directing' || status === 'voicing';
 
 /** The cover printed in the book or, when it has none, a picture taken from its own stage. */
 export interface Cover {
@@ -383,16 +429,38 @@ export interface ChapterContent {
   scenes: Scene[];
 }
 
+/** `effort`: whether it can be told how much to think. */
 export const PROVIDERS = {
-  'claude-cli': { label: 'Claude Code', hint: 'Usa la sesión de Claude Code de este equipo' },
-  'claude-api': { label: 'API de Claude', hint: 'Usa tu cuenta de la API de Anthropic, con sesión o con clave' },
-  openrouter: { label: 'OpenRouter', hint: 'Cualquier modelo de OpenRouter, con tu clave' },
-  lmstudio: { label: 'LM Studio', hint: 'Un modelo local: el libro no sale de este equipo' },
-  none: { label: 'Sin IA', hint: 'Dirección automática por palabras clave, limitada pero inmediata' },
-} satisfies Record<string, Entry>;
-export type ProviderId = keyof typeof PROVIDERS;
+  'claude-cli': { label: 'Claude Code', hint: 'Usa la sesión de Claude Code de este equipo', effort: true },
+  'claude-api': { label: 'API de Claude', hint: 'Usa tu cuenta de la API de Anthropic, con sesión o con clave', effort: true },
+  codex: { label: 'ChatGPT (Codex)', hint: 'Usa la sesión de Codex de este equipo, con tu plan de ChatGPT', effort: true },
+  gemini: { label: 'Gemini de Google', hint: 'Usa Antigravity CLI o Gemini CLI, con tu cuenta de Google o con clave', effort: true },
+  grok: { label: 'Grok', hint: 'Usa Grok Build, el programa de xAI, con tu cuenta o con clave', effort: true },
+  openrouter: { label: 'OpenRouter', hint: 'Cualquier modelo de OpenRouter, con tu clave', effort: true },
+  lmstudio: { label: 'LM Studio', hint: 'Un modelo local: el libro no sale de este equipo', effort: false },
+  none: { label: 'Sin IA', hint: 'Dirección automática por palabras clave, limitada pero inmediata', effort: false },
+} satisfies Record<string, Entry & { effort: boolean }>;
+export type CustomId = `custom-${string}`;
+export type ProviderId = keyof typeof PROVIDERS | CustomId;
 
-export type Effort = 'low' | 'medium' | 'high';
+/** A service the reader added: anything that speaks the chat completions protocol of OpenAI. */
+export interface CustomProvider {
+  id: CustomId;
+  name: string;
+  /** Base address, up to and including its version: `https://example.com/v1`. */
+  url: string;
+  /** The one it uses when no other is chosen. */
+  model: string;
+}
+
+export const EFFORTS = ['low', 'medium', 'high'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/** What a model does when it lacks a level: the next one it has, or the one before. Null if it has none. */
+export function nearestEffort(wanted: Effort, has: readonly Effort[] = EFFORTS): Effort | null {
+  const from = EFFORTS.indexOf(wanted);
+  return [...EFFORTS.slice(from), ...EFFORTS.slice(0, from).reverse()].find(e => has.includes(e)) ?? null;
+}
 
 export interface Settings {
   provider: ProviderId;
@@ -403,14 +471,21 @@ export interface Settings {
   voices: boolean;
   /** Direct the next chapter while one is being watched. */
   ahead: boolean;
+  custom: CustomProvider[];
 }
 
 export interface ProviderStatus {
   id: ProviderId;
+  label: string;
+  hint: string;
+  effort: boolean;
   ready: boolean;
-  /** Why it is not ready, or which model it would use. */
+  /** Why it is not ready, or how it is reached. */
   detail: string;
+  /** Only suggestions, the best one first: any other name can be written. */
   models: string[];
+  /** The levels of the models that do not have them all. */
+  efforts?: Record<string, Effort[]>;
 }
 
 export interface VoiceBankInfo {

@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/src/display/api.js';
-import { ITALIC_OFF, ITALIC_ON, plain } from '@nv/core';
+import { ITALIC_OFF, ITALIC_ON, plain, type IndexSource } from '@nv/core';
 import { bare, byHeadings, guessLanguage, labelOf, polish, soundsLikeTitle, tidy, undouble, UnreadableBook, wordsIn, type Block, type RawBook, type RawChapter } from './book.ts';
 
 interface Row {
@@ -17,6 +17,8 @@ interface Row {
   size: number;
   bold: boolean;
   text: string;
+  /** The contents printed in the book name it. */
+  title?: true;
 }
 
 const median = (list: number[]): number => { const s = [...list].sort((a, b) => a - b); return s[s.length >> 1] ?? 0; };
@@ -56,12 +58,12 @@ export async function readPdf(bytes: Uint8Array, onProgress?: (done: number, tot
     const letters = pages.reduce((n, p) => n + p.rows.reduce((m, r) => m + r.text.length, 0), 0);
     if (letters < 400 || letters / doc.numPages < 25) throw new UnreadableBook('Este PDF no contiene texto, solo imágenes de las páginas. Hace falta pasarle un OCR antes.');
     removeFurniture(pages);
-    const { blocks, starts } = paragraphs(pages);
+    const contents = printedContents(pages), { blocks, starts } = paragraphs(pages);
     const info = (await doc.getMetadata().catch(() => null))?.info as { Title?: string; Author?: string } | undefined;
     const language = guessLanguage(blocks.slice(0, 1500).map(b => b.text).join(' ').slice(0, 60000));
-    const chapters = polish((await outlined(doc, blocks, starts)) ?? divide(blocks), language);
+    const listed = (await outlined(doc, blocks, starts)) ?? printed(contents, blocks, starts), { list, index } = listed ? { list: listed, index: 'contents' as const } : divide(blocks);
     const title = tidy(info?.Title ?? '');
-    return { title: /^(?:microsoft word|untitled|sin t[ií]tulo|documento?\d*)|\.(?:docx?|indd|pdf|qxd|rtf)$/i.test(title) ? '' : title, author: tidy(info?.Author ?? ''), language, chapters };
+    return { title: /^(?:microsoft word|untitled|sin t[ií]tulo|documento?\d*)|\.(?:docx?|indd|pdf|qxd|rtf)$/i.test(title) ? '' : title, author: tidy(info?.Author ?? ''), language, chapters: polish(list, language), index, blocks };
   } finally {
     await task.destroy();
   }
@@ -150,7 +152,8 @@ function paragraphs(pages: { rows: Row[]; width: number; height: number }[]): { 
     const apart = (!above || above.y - row.y > leading * 1.5) && (!below || row.y - below.y > leading * 1.25);
     // Headings are bigger, or say so, or stand alone in bold.
     let level = 0;
-    if (short && /[\p{L}\d]/u.test(plainText)) {
+    if (row.title) level = 2;
+    else if (short && /[\p{L}\d]/u.test(plainText)) {
       if (row.size > body * 1.5) level = 1;
       else if (row.size > body * 1.13) level = 2;
       else if (soundsLikeTitle(plainText) && plainText.length < 80 && (apart || row.bold || middle || !above) && !/[,;]$/.test(plainText)) level = 2;
@@ -218,6 +221,11 @@ async function outlined(doc: PDFDocumentProxy, blocks: Block[], starts: { page: 
     }
   };
   await visit(outline, 0);
+  return cutAt(cuts, blocks);
+}
+
+/** Null when a list of chapters leaves most of the book in one of them: something better may be found. */
+function cutAt(cuts: ReadonlyMap<number, string>, blocks: Block[]): RawChapter[] | null {
   const list = [...cuts.keys()].sort((a, b) => a - b), text = (from: number, to: number): string[] => blocks.slice(from, to).map(b => b.text), total = wordsIn(blocks.map(b => b.text));
   if (list.length < 2) return null;
   const chapters = list.map((from, i) => ({ title: cuts.get(from)!, paragraphs: text(from, list[i + 1] ?? blocks.length) }));
@@ -226,7 +234,75 @@ async function outlined(doc: PDFDocumentProxy, blocks: Block[], starts: { page: 
   return wordsIn(first) > 900 ? [{ title: '', paragraphs: first }, ...chapters] : chapters;
 }
 
-function divide(blocks: Block[]): RawChapter[] {
+/** «The well ........ 23» */
+const ENTRY = /^(.*\p{L}.*?|\d{1,3}|[IVXLC]{1,7})[\s.·•…_-]*[\s.·•…_](\d{1,4})$/u;
+const letters = (text: string): string => plain(text).replace(/[^\p{L}\p{N}]+/gu, '');
+
+interface Contents {
+  entries: { title: string; number: number }[];
+  /** The pages it takes. */
+  own: ReadonlySet<number>;
+}
+
+/** The contents printed on one of the first pages, or of the last ones. The titles it names are marked in the text. */
+function printedContents(pages: { rows: Row[] }[]): Contents {
+  const entries: Contents['entries'] = [], own = new Set<number>(), near = Math.max(12, pages.length * 0.1);
+  for (const [page, { rows }] of pages.entries()) {
+    if (page > near && page < pages.length - near) continue;
+    const found = rows.map(r => ENTRY.exec(bare(r.text))), hits = found.filter(Boolean).length, named = rows.slice(0, 3).some(r => /^(?:[ií]ndice|contenidos?|tabla de contenidos?|sumario|(?:table of )?contents)\b/i.test(bare(r.text)));
+    const numbers = found.flatMap(m => (m ? [Number(m[2])] : [])), rising = numbers.filter((n, i) => !i || n >= numbers[i - 1]).length;
+    if (hits < (named || own.has(page - 1) ? 2 : 5) || hits < rows.length * 0.45 || rising < hits * 0.85) continue;
+    own.add(page);
+    found.forEach((m, i) => {
+      if (!m) return;
+      // A long title takes two rows, and only the second one has the number.
+      const above = found[i - 1] === null && labelOf(bare(rows[i - 1].text)) && !labelOf(m[1]) ? `${bare(rows[i - 1].text)} ` : '';
+      entries.push({ title: `${above}${m[1]}`.replace(/[\s.·•…_]+$/u, ''), number: Number(m[2]) });
+    });
+  }
+  const rows = pages.flatMap((p, page) => (own.has(page) ? [] : p.rows));
+  let from = 0;
+  for (const { title } of entries) {
+    const found = rows.findIndex((r, i) => i >= from && r.text.length < 180 && letters(r.text) === letters(title));
+    if (found !== -1) { rows[found].title = true; from = found + 1; }
+  }
+  return { entries, own };
+}
+
+function printed({ entries, own }: Contents, blocks: Block[], starts: { page: number; y: number }[]): RawChapter[] | null {
+  if (entries.length < 2) return null;
+  // Where the text says each title, always going forwards.
+  const at = entries.map(() => -1), shifts = new Map<number, number>();
+  let from = 0;
+  entries.forEach(({ title, number }, i) => {
+    const key = letters(title), label = letters(labelOf(title));
+    const found = blocks.findIndex((b, k) => {
+      if (k < from || own.has(starts[k].page) || b.text.length > 180) return false;
+      const text = letters(b.text);
+      return text === key || (Boolean(label) && letters(labelOf(bare(b.text))) === label) || (b.level > 0 && key.length > 5 && (text.startsWith(key) || key.endsWith(text) && text.length > 5));
+    });
+    if (found === -1) return;
+    at[i] = found;
+    from = found + 1;
+    const shift = starts[found].page - number;
+    shifts.set(shift, (shifts.get(shift) ?? 0) + 1);
+  });
+  // The numbers of the paper are not those of the file, but the difference is always the same.
+  const [shift, votes] = [...shifts].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  const cuts = new Map<number, string>();
+  entries.forEach(({ title, number }, i) => {
+    let k = at[i];
+    const far = k !== -1 && Math.abs(starts[k].page - number - shift) > 1;
+    if (votes > 1 && (k === -1 || far)) k = starts.findIndex(s => s.page === number + shift);
+    if (k !== -1 && !cuts.has(k)) cuts.set(k, title);
+  });
+  if (cuts.size < entries.length * 0.7) return null;
+  const last = Math.max(...cuts.keys()), after = starts.findIndex((s, k) => k > last && own.has(s.page));
+  if (after !== -1) cuts.set(after, 'Índice');
+  return cutAt(cuts, blocks);
+}
+
+function divide(blocks: Block[]): { list: RawChapter[]; index: IndexSource } {
   // A size used all over the place is not for chapter titles.
   const words = wordsIn(blocks.map(b => b.text));
   for (const deepest of [3, 2, 1]) {
@@ -235,8 +311,8 @@ function divide(blocks: Block[]): RawChapter[] {
     const sure = real.filter(c => labelOf(c.title)).length > real.length * 0.6;
     if (real.length > 1 && words / real.length > (sure ? 60 : 350)) {
       const [first, ...rest] = chapters;
-      return first && !first.title && wordsIn(first.paragraphs) < Math.min(900, words * 0.1) ? rest : chapters;
+      return { list: first && !first.title && wordsIn(first.paragraphs) < Math.min(900, words * 0.1) ? rest : chapters, index: 'headings' };
     }
   }
-  return [{ title: '', paragraphs: blocks.map(b => b.text) }];
+  return { list: [{ title: '', paragraphs: blocks.map(b => b.text) }], index: 'none' };
 }

@@ -9,7 +9,7 @@ import { AUTHOR, CHAPTERS, DESIGN, TITLE } from './story.ts';
 
 export async function addDemo(library: Library): Promise<BookInfo> {
   const chapters = CHAPTERS.map(({ title, scenes }) => ({ title, ...readScript(scenes) }));
-  const book = await library.addLines({ title: TITLE, author: AUTHOR, language: 'es', chapters }, 'demo');
+  const book = await library.addLines({ title: TITLE, author: AUTHOR, language: 'es', chapters, index: 'contents' }, 'demo');
   const bible = { ...emptyBible(), logline: DESIGN.logline, genre: DESIGN.genre, era: DESIGN.era, arts: ArtPlan.parse(DESIGN.arts) };
   adopt(bible, {
     newCharacters: DESIGN.characters.map(character => CharacterDesign.parse(character)),

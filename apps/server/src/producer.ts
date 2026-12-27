@@ -5,8 +5,9 @@
  * each one may introduce people the next one needs, and the other records the
  * voices of scenes as soon as their direction is final.
  */
-import type { BookInfo, ChapterInfo, Scene, Settings, Usage } from '@nv/core';
+import { isPending, type BookInfo, type ChapterInfo, type Scene, type Settings, type Usage } from '@nv/core';
 import { ModelError, openModel, type Model } from './ai/index.ts';
+import { findContents } from './direct/contents.ts';
 import { directChapter, surveyBook } from './direct/director.ts';
 import type { Library } from './library.ts';
 import type { Recorder } from './voices/index.ts';
@@ -20,6 +21,8 @@ interface Job {
   pending: number;
   /** New scenes have already replaced the old ones. */
   replaced: boolean;
+  /** How the chapter was before, for when nothing comes of this. */
+  before: Pick<ChapterInfo, 'status' | 'error' | 'notice'>;
 }
 
 interface Take {
@@ -45,6 +48,8 @@ export class Producer {
   private readonly active = new Set<Job>();
   private queue: Job[] = [];
   private takes: Take[] = [];
+  /** Books whose chapters are being looked for. Nothing else can be done with them meanwhile. */
+  private readonly indexing = new Map<BookInfo, AbortController>();
   private directing = false;
   private recording = false;
 
@@ -56,14 +61,58 @@ export class Producer {
   }
 
   get busy(): boolean {
-    return this.active.size > 0;
+    return this.active.size + this.indexing.size > 0;
+  }
+
+  works(book: BookInfo): boolean {
+    return this.indexing.has(book) || [...this.active].some(job => job.book === book);
+  }
+
+  /** Every book can have its own director. */
+  private directorOf(book: BookInfo): Settings {
+    return { ...this.settings(), ...book.director };
+  }
+
+  /** Looks for the chapters again, with a model. If it does not work, the book stays as it was. */
+  async index(book: BookInfo): Promise<void> {
+    if (this.works(book)) return;
+    const { library } = this, abort = new AbortController(), { signal } = abort;
+    this.indexing.set(book, abort);
+    delete book.index.error;
+    const onProgress = (progress: number): void => {
+      if (signal.aborted) return;
+      book.index.progress = progress;
+      library.touch(book);
+    };
+    onProgress(0);
+    try {
+      const model = await this.open(this.directorOf(book));
+      if (!model) throw new ModelError('setup', 'Hace falta una IA para buscar los capítulos.');
+      const card = { title: book.title, author: book.author, language: book.language };
+      const { parts, left } = await findContents(card, await library.source(book), book.chapters.map(c => c.title), model, { signal, onProgress, onUsage: usage => this.spend(book, usage) });
+      signal.throwIfAborted();
+      await library.reindex(book, parts, { from: 'ai', by: model.label, left });
+    } catch (error) {
+      if (!signal.aborted) {
+        if (!(error instanceof ModelError)) console.error(error);
+        book.index.error = error instanceof Error ? error.message : String(error);
+      }
+    } finally {
+      this.indexing.delete(book);
+      delete book.index.progress;
+      library.touch(book);
+    }
+  }
+
+  private spend(book: BookInfo, usage: Usage): void {
+    for (const key of ['calls', 'input', 'output'] as const) book.usage[key] += usage[key];
   }
 
   private start(book: BookInfo, chapter: number): Job | null {
     const info = book.chapters[chapter];
-    if (!info) return null;
+    if (!info || this.indexing.has(book)) return null;
     for (const job of this.active) if (job.book === book && job.chapter === chapter) return null;
-    const job: Job = { book, chapter, info, abort: new AbortController(), pending: 0, replaced: false };
+    const job: Job = { book, chapter, info, abort: new AbortController(), pending: 0, replaced: false, before: { status: info.status, ...(info.error && { error: info.error }), ...(info.notice && { notice: info.notice }) } };
     this.active.add(job);
     delete info.error;
     delete info.notice;
@@ -90,6 +139,12 @@ export class Producer {
     void this.work();
   }
 
+  /** Queues the first chapters that are still to be directed. */
+  directNext(book: BookInfo, count: number): void {
+    const pending = [...book.chapters.keys()].filter(n => isPending(book.chapters[n]));
+    for (const n of pending.slice(0, count)) this.direct(book, n, true);
+  }
+
   /** Records the scenes that have no voice, or all of them. */
   async voice(book: BookInfo, chapter: number, again = false): Promise<void> {
     if (!book.chapters[chapter]?.scenes.length || !this.recorder.speaks(book.language)) return;
@@ -110,16 +165,25 @@ export class Producer {
   }
 
   cancel(book: BookInfo, chapter?: number): void {
+    if (chapter === undefined) this.indexing.get(book)?.abort();
     for (const job of [...this.active]) {
       if (job.book !== book || (chapter !== undefined && job.chapter !== chapter)) continue;
       job.abort.abort();
       this.queue = this.queue.filter(other => other !== job);
       this.takes = this.takes.filter(take => take.job !== job);
-      const half = job.replaced && job.info.status === 'directing';
-      this.end(job, job.info.scenes.length && !half ? 'ready' : 'idle');
-      // Half a chapter would stop in the middle of the story without a word.
-      if (half) void this.library.saveScenes(book, job.chapter, []);
+      if (job.info.status === 'voicing') this.end(job, 'ready');
+      else if (!job.replaced) this.giveBack(job);
+      else {
+        this.end(job, 'idle');
+        // Half a chapter would stop in the middle of the story without a word.
+        void this.library.saveScenes(book, job.chapter, []);
+      }
     }
+  }
+
+  private giveBack(job: Job): void {
+    this.end(job, job.before.status);
+    Object.assign(job.info, job.before);
   }
 
   private async work(): Promise<void> {
@@ -147,7 +211,7 @@ export class Producer {
     if (!(error instanceof ModelError)) console.error(error);
     this.takes = this.takes.filter(take => take.job !== job);
     const { info } = job, reason = error instanceof Error ? error.message : String(error);
-    if (info.scenes.length && !job.replaced) {
+    if (info.scenes.length && !job.replaced && job.before.status !== 'error') {
       // Directing it again did not work, but what it had is still whole.
       this.end(job, 'ready');
       info.notice = `No se pudo dirigir de nuevo. ${reason}`;
@@ -155,22 +219,26 @@ export class Producer {
       this.end(job, 'error');
       info.error = reason;
     }
-    // The chapters waiting behind would fail for the same reason.
-    for (const other of this.queue) this.end(other, other.info.scenes.length ? 'ready' : 'idle');
-    this.queue = [];
+    if (!(error instanceof ModelError)) return;
+    // The chapters waiting for the same AI would fail for the same reason.
+    const { provider, model } = this.directorOf(job.book);
+    this.queue = this.queue.filter(other => {
+      const own = this.directorOf(other.book);
+      if (own.provider !== provider || own.model !== model) return true;
+      this.giveBack(other);
+      return false;
+    });
   }
 
   private async produce(job: Job): Promise<void> {
     const { library } = this;
     const { book, chapter, info } = job;
     const { signal } = job.abort;
-    const settings = this.settings();
+    const settings = this.directorOf(book);
     const card = { title: book.title, author: book.author, language: book.language };
     const watcher = {
       signal,
-      onUsage: (usage: Usage): void => {
-        for (const key of ['calls', 'input', 'output'] as const) book.usage[key] += usage[key];
-      },
+      onUsage: (usage: Usage): void => this.spend(book, usage),
       onNotice: (message: string): void => {
         info.notice = [info.notice, message].filter(Boolean).join(' ');
         library.touch(book);

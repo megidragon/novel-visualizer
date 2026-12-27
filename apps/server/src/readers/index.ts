@@ -4,7 +4,7 @@ import { bare, byHeadings, calm, guessLanguage, polish, soundsLikeTitle, Unreada
 import { readEpub } from './epub.ts';
 import { readPdf } from './pdf.ts';
 
-export { UnreadableBook, wordsIn, type RawBook, type RawChapter } from './book.ts';
+export { calm, echoes, partWord, portions, soundsLikeTitle, UnreadableBook, type Block, type RawBook, type RawChapter } from './book.ts';
 
 const starts = (bytes: Uint8Array, text: string): boolean => [...text].every((c, i) => bytes[i] === c.charCodeAt(0));
 
@@ -45,7 +45,8 @@ function readText(bytes: Uint8Array, filename: string): RawBook {
   // A single big heading above all the others is the title of the book.
   const title = field('Title') || (alone ? bare(blocks[0].text) : ''), language = guessLanguage(text.slice(0, 60000));
   if (alone && blocks.some(b => b.level > 1)) blocks.shift();
-  return { title, author: field('Author'), language, chapters: polish(byHeadings(blocks), language) };
+  const headed = byHeadings(blocks);
+  return { title, author: field('Author'), language, chapters: polish(headed, language), index: headed.length > 1 ? 'headings' : 'none', blocks };
 }
 
 /** Old text files were written with the alphabet of Windows. */

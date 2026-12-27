@@ -18,7 +18,7 @@ export interface Watcher {
 const isSpanish = (language: string): boolean => !language || language.startsWith('es');
 
 /** Asks twice when the answer makes no sense; other troubles are left to the caller. */
-async function insist<T>(model: Model, question: { system: string; prompt: string; shape: Shape<T>; name: string; expected: number }, watcher: Watcher, usable: (value: T) => boolean): Promise<T> {
+export async function insist<T>(model: Model, question: { system: string; prompt: string; shape: Shape<T>; name: string; expected: number }, watcher: Watcher, usable: (value: T) => boolean): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       const answer = await model.ask({

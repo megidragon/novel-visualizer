@@ -5,7 +5,7 @@
  * can cache them; everything that changes goes in the prompt.
  */
 import {
-  ACCESSORIES, AGES, ARTS, BACKDROPS, BEARDS, BLUEPRINT_GUIDE, BUILDS, BookSurvey, ChapterDirection, CULTURES, describeCatalog, EMOTIONS, FIGURES, FLORA, FX, HAIRS,
+  ACCESSORIES, AGES, ARTS, BACKDROPS, BEARDS, BLUEPRINT_GUIDE, BookContents, BUILDS, BookSurvey, ChapterDirection, CULTURES, describeCatalog, EMOTIONS, FIGURES, FLORA, FX, HAIRS,
   HEADWEARS, HELD, LANDFORMS, LAYOUTS, MARKS, MOODS, MOVES, OUTFITS, plain, POSES, PROPS, REGISTERS, ROOMS, SHOTS, SPECIES, STRUCTURES, SURFACES, TIMES, TRAITS, WATERS, WEATHERS,
   type ArtPlan, type Bible, type CharacterDesign, type Entry, type Line, type LocationDesign, type Scene,
 } from '@nv/core';
@@ -87,6 +87,29 @@ ${vocabulary([...PEOPLE, ...WORLD, ...ACTION], small)}
 One JSON object and nothing else, with exactly these fields:
 ${ChapterDirection.doc()}`;
 
+export const contentsSystem = `You make the table of contents of a novel whose file has none, or has a wrong one. You receive an outline of the book: some of its lines, in order, each with its number. You answer with the rows where chapters start. You never write or change the text.
+
+# Rows
+Each row is: number, mark, text, and in brackets how many words there are until the next row.
+#1 #2 #3… a title according to the format of the file, 1 being the largest. The file may be wrong in both directions.
+? a short line on its own, which may be a title or just a short line.
+* the first line after a break printed in the book.
+. the beginning of an ordinary paragraph, only there so that you can follow the story.
+
+# Chapters
+- Chapters are what the author calls chapters, whatever their name: numbers, titles, prologue, interludes, epilogue. Find how this book announces them and apply the same criterion from beginning to end. Do not skip any.
+- A title often takes two rows ("Chapter 3", then "The well"). That is one chapter: the number of the first row, and both texts in "title".
+- A row that only announces a part or a book ("Part two") followed by the first chapter of that part: one entry with the number of that row and the title "Part two · Chapter 5".
+- Sections inside a chapter, dates, signs, letters and short lines of the story are not chapters.
+- Near the beginning or the end there may be a printed contents page: many titles with hardly any words between them. Those rows are not chapters. The real ones come where the text is.
+- Add one entry with "story": false where something that is not the story begins: cover, legal text, printed contents, dedication, acknowledgements, notes about the author, advertising. It is left out up to the next entry. Prologues, epilogues and author's notes that belong to the fiction are story.
+- Use only numbers that appear at the beginning of a row.
+- If the book announces no chapters at all, start one where the story clearly changes time, place or point of view, about every 2000 to 5000 words, and give each a short title without spoilers, in the language of the book.
+
+# Answer
+One JSON object and nothing else, with exactly these fields:
+${BookContents.doc()}`;
+
 export interface BookCard {
   title: string;
   author: string;
@@ -103,6 +126,27 @@ export function surveyPrompt(book: BookCard, sample: string, chapters: readonly 
     names.length ? `NAMES THAT APPEAR MOST: ${names.join(', ')}` : '',
     `SAMPLE\n${sample}`,
     'Now decide how this book looks. Answer with the JSON object only.',
+  ].filter(Boolean).join('\n\n');
+}
+
+export interface OutlineStretch {
+  book: BookCard;
+  /** The chapters that were found without a model. */
+  known: readonly string[];
+  rows: readonly string[];
+  part: number;
+  parts: number;
+  /** The last entries of the stretch before. */
+  found: BookContents['chapters'];
+}
+
+export function contentsPrompt({ book, known, rows, part, parts, found }: OutlineStretch): string {
+  return [
+    `BOOK: ${book.title}${book.author ? `, by ${book.author}` : ''}. Language: ${languageName(book.language)}.`,
+    `FOUND WITHOUT YOU (${known.length}, probably wrong or incomplete): ${known.slice(0, 40).join(' | ')}${known.length > 40 ? ' | …' : ''}`,
+    found.length ? `YOUR LAST ENTRIES, from the part before this one:\n${found.map(c => `${c.line} ${c.story ? c.title : `(not story) ${c.title}`}`).join('\n')}` : '',
+    `OUTLINE${parts > 1 ? `, part ${part} of ${parts}. Answer only with what starts here; if nothing does, with an empty list` : ''}\n${rows.join('\n')}`,
+    'Now list where the chapters start. Answer with the JSON object only.',
   ].filter(Boolean).join('\n\n');
 }
 

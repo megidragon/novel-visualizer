@@ -1,5 +1,5 @@
 /** What every reader produces, and the decisions they share. */
-import { countWords, isBreak, ITALIC_OFF, ITALIC_ON, plain } from '@nv/core';
+import { countWords, isBreak, ITALIC_OFF, ITALIC_ON, plain, type IndexSource } from '@nv/core';
 
 export interface RawChapter {
   title: string;
@@ -13,6 +13,10 @@ export interface RawBook {
   language: string;
   cover?: { type: string; bytes: Uint8Array };
   chapters: RawChapter[];
+  /** Where those chapters came from. */
+  index: IndexSource;
+  /** The whole file in order, with what the chapters left out: another index can be made from it. */
+  blocks: Block[];
 }
 
 /** A piece of text on its way to a chapter. `level` > 0 marks headings. */
@@ -88,6 +92,22 @@ export function guessLanguage(sample: string): string {
 export const wordsIn = (paragraphs: readonly string[]): number => paragraphs.reduce((n, p) => n + countWords(p), 0);
 
 const LONGEST = 9000;
+
+/** Nobody wants a chapter of three hours: very long ones are cut into pieces of about the same length. */
+export function portions<T>(items: readonly T[], words: (item: T) => number): T[][] {
+  const total = items.reduce((n, item) => n + words(item), 0);
+  if (total <= LONGEST * 1.4) return [[...items]];
+  const pieces = Math.ceil(total / LONGEST), size = total / pieces, out: T[][] = [[]];
+  let count = 0;
+  for (const item of items) {
+    if (count >= size && out.length < pieces) { out.push([]); count = 0; }
+    out[out.length - 1].push(item);
+    count += words(item);
+  }
+  return out;
+}
+
+export const partWord = (language: string): string => (language === 'es' || language === 'pt' ? 'Parte' : language === 'fr' ? 'Partie' : language === 'de' ? 'Teil' : 'Part');
 /** With fewer words than this, a page may be a dedication, a title or a line of the contents. Or a very short chapter. */
 const SLIGHT = 12;
 
@@ -95,7 +115,7 @@ const sameTitle = (a: string, b: string): boolean => plain(labelOf(a) || a) === 
 
 /** Last pass, the same for every format: drops the furniture of the book and gives every chapter a sensible size and title. */
 export function polish(chapters: RawChapter[], language: string): RawChapter[] {
-  const part = language === 'es' || language === 'pt' ? 'Parte' : language === 'fr' ? 'Partie' : language === 'de' ? 'Teil' : 'Part';
+  const part = partWord(language);
   const pages = chapters.map(chapter => {
     const title = undouble(calm(chapter.title));
     const paragraphs = chapter.paragraphs.map(tidy).filter(p => p && (/[\p{L}\p{N}]/u.test(p) || isBreak(p)));
@@ -128,28 +148,20 @@ export function polish(chapters: RawChapter[], language: string): RawChapter[] {
         return;
       }
     }
-    const paragraphs = [...carried, ...page.paragraphs], words = wordsIn(paragraphs);
+    const pieces = portions([...carried, ...page.paragraphs], countWords);
     // Two chapters are never one inside the other.
     const under = pending && !sameTitle(pending, title) && (BIGGER.test(pending) || !labelOf(pending) || !labelOf(title));
     const name = under ? [pending, title].filter(Boolean).join(' · ') : title;
     pending = '';
     carried = [];
-    if (words <= LONGEST * 1.4) { out.push({ title: name, paragraphs }); return; }
-    const pieces = Math.ceil(words / LONGEST), size = words / pieces;
-    let from = 0, count = 0, n = 1;
-    paragraphs.forEach((p, i) => {
-      count += countWords(p);
-      if ((count >= size && n < pieces) || i === paragraphs.length - 1) {
-        out.push({ title: `${name || part} (${n})`, paragraphs: paragraphs.slice(from, i + 1) });
-        from = i + 1; count = 0; n++;
-      }
-    });
+    pieces.forEach((paragraphs, i) => out.push({ title: pieces.length > 1 ? `${name || part} (${i + 1})` : name, paragraphs }));
   });
   // Without anything better, chapters are numbered.
   return out.map((c, i) => ({ ...c, title: (c.title || `${part} ${i + 1}`).slice(0, 140) }));
 }
 
-function echoes(title: string, first: string): boolean {
+/** Whether a paragraph only says the title of its chapter again, or a piece of it. */
+export function echoes(title: string, first: string): boolean {
   if (!first || first.length > title.length + 6) return false;
   const a = plain(title).replace(/[^a-z0-9]+/g, ''), b = plain(first).replace(/[^a-z0-9]+/g, '');
   return b.length > 0 && (a === b || (a.includes(b) && (b.length > 3 || soundsLikeTitle(first) || /^\d+$/.test(b))));

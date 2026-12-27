@@ -4,8 +4,8 @@ import {
 } from '@nv/core';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import { surveyProviders } from './ai/index.ts';
-import { HOST } from './config.ts';
+import { bestProvider, surveyProviders } from './ai/index.ts';
+import { addCustom, changeSettings, HOST } from './config.ts';
 import { openDemo } from './demo/index.ts';
 import { sendFile } from './files.ts';
 import type { Library } from './library.ts';
@@ -22,6 +22,7 @@ export interface ApiOptions {
 
 const LARGEST_BOOK = 120 * 1024 * 1024;
 const LARGEST_COVER = 6 * 1024 * 1024;
+const BUSY = 'Hay trabajo en marcha en este libro. Espera a que termine o páralo antes de cambiar el índice.';
 const FOREVER = 'public, max-age=31536000, immutable';
 /** The names this computer has for itself, as a browser writes them. */
 const HOME = /^(?:localhost|127\.0\.0\.1|\[?::1\]?)(?::\d+)?$/i;
@@ -53,11 +54,33 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   };
 
-  api.get('/state', async c => c.json({ settings: settings.get(), providers: await surveyProviders(), voices: recorder.voices } satisfies AppState));
-  api.put('/settings', async c => {
-    const now = await settings.set(await body(c));
+  api.get('/state', async c => c.json({ settings: settings.get(), providers: await surveyProviders(settings.get().custom), voices: recorder.voices } satisfies AppState));
+  const change = async (c: Context, value: unknown): Promise<Response> => {
+    const now = await settings.set(value);
     library.emit({ type: 'settings', settings: now });
     return c.json(now);
+  };
+  api.put('/settings', async c => {
+    const { custom: _, ...value } = await body(c);
+    return change(c, value);
+  });
+
+  /** Adds a service, or changes it when it comes with the id of one. */
+  api.post('/providers', async c => {
+    const custom = addCustom(await body(c), settings.get().custom);
+    return typeof custom === 'string' ? c.json({ error: custom }, 400) : change(c, { custom });
+  });
+  api.delete('/providers/:id', async c => {
+    const id = c.req.param('id'), { custom, provider } = settings.get();
+    if (!custom.some(p => p.id === id)) return c.notFound();
+    // Whoever was using it goes back to what everyone uses.
+    for (const { id: name } of library.list()) {
+      const book = library.get(name);
+      if (book?.director?.provider !== id) continue;
+      book.director = null;
+      library.touch(book);
+    }
+    return change(c, { custom: custom.filter(p => p.id !== id), ...(provider === id ? { provider: await bestProvider() } : {}) });
   });
 
   api.get('/events', c =>
@@ -115,6 +138,11 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
     if (!book) return c.notFound();
     const change = await body(c);
     if (typeof change.title === 'string' && change.title.trim()) book.title = change.title.trim().slice(0, 200);
+    if (change.director === null) book.director = null;
+    else if (change.director) {
+      const { provider, model, effort } = changeSettings(change.director, { ...settings.get(), ...book.director });
+      book.director = { provider, model, effort };
+    }
     if (typeof change.author === 'string') book.author = change.author.trim().slice(0, 200);
     if (change.arts && book.bible) book.bible.arts = ArtPlan.parse({ ...book.bible.arts, ...change.arts });
     if (change.narrator === 'low' || change.narrator === 'high') {
@@ -132,6 +160,39 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
     producer.cancel(book);
     await library.remove(book);
     return c.body(null, 204);
+  });
+
+  /** The next chapters, as many as asked for. */
+  api.post('/books/:id/direct', async c => {
+    const book = bookOf(c);
+    if (!book) return c.notFound();
+    const { count } = await body(c);
+    if (!Number.isInteger(count) || (count as number) < 1) return c.json({ error: 'Escribe cuántos capítulos quieres dirigir.' }, 400);
+    producer.directNext(book, count as number);
+    return c.json(book, 202);
+  });
+
+  api.post('/books/:id/stop', c => {
+    const book = bookOf(c);
+    if (!book) return c.notFound();
+    producer.cancel(book);
+    return c.json(book);
+  });
+
+  /** Another list of chapters, made by the AI of this book. */
+  api.post('/books/:id/index', c => {
+    const book = bookOf(c);
+    if (!book) return c.notFound();
+    if (producer.works(book)) return c.json({ error: BUSY }, 409);
+    void producer.index(book);
+    return c.json(book, 202);
+  });
+
+  api.post('/books/:id/index/undo', async c => {
+    const book = bookOf(c);
+    if (!book) return c.notFound();
+    if (producer.works(book)) return c.json({ error: BUSY }, 409);
+    return (await library.undoIndex(book)) ? c.json(book) : c.json({ error: 'No hay un índice anterior.' }, 409);
   });
 
   api.get('/books/:id/cover', async c => {
