@@ -137,7 +137,7 @@ La configuración es opcional y está explicada en [.env.example](.env.example).
 - Los libros, las escenas y las voces se guardan en `library/`, en tu equipo.
 - Solo sale el texto que se manda a la IA que hayas elegido. Con LM Studio o sin IA no sale nada.
 - Los programas de otras empresas, como Codex o Grok Build, pueden guardar su propio historial de lo que se les pide.
-- El servidor solo atiende a este equipo, salvo que cambies `HOST`.
+- El servidor solo atiende a este equipo, salvo que cambies `HOST` o pongas su dirección en `PUBLIC_URL`. No pide contraseña: si lo publicas en internet, debe pedirla el proxy que tenga delante.
 - Cuando lee el navegador, se usa una voz instalada en el equipo. Si no hay ninguna de ese idioma, el navegador puede recurrir a una en línea.
 
 ## Antes y después

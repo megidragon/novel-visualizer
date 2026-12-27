@@ -5,7 +5,7 @@ import {
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { bestProvider, surveyProviders } from './ai/index.ts';
-import { addCustom, changeSettings, HOST } from './config.ts';
+import { addCustom, changeSettings, HOST, PUBLIC_HOST } from './config.ts';
 import { openDemo } from './demo/index.ts';
 import { sendFile } from './files.ts';
 import type { Library } from './library.ts';
@@ -40,7 +40,7 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
   // The server trusts whoever talks to it, so it only listens to its own pages, and any name can be made to lead here.
   api.use(async (c, next) => {
     const host = c.req.header('host'), origin = c.req.header('origin');
-    if ((host && HOME.test(HOST) && !HOME.test(host)) || (origin && URL.parse(origin)?.host !== host)) return c.json({ error: 'Petición de otra página.' }, 403);
+    if ((host && HOME.test(HOST) && !HOME.test(host) && host.toLowerCase() !== PUBLIC_HOST) || (origin && URL.parse(origin)?.host !== host)) return c.json({ error: 'Petición de otra página.' }, 403);
     return next();
   });
 

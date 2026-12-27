@@ -30,6 +30,8 @@ readEnv();
 export const PORT = Number(env('PORT')) || 4321;
 /** Only this computer, unless told otherwise: the library holds the reader's own books. */
 export const HOST = env('HOST') || '127.0.0.1';
+/** The name it has outside, when a proxy that asks who is coming stands in front. */
+export const PUBLIC_HOST = URL.parse(env('PUBLIC_URL'))?.host ?? '';
 export const LIBRARY_DIR = path.resolve(ROOT, env('LIBRARY_DIR') || 'library');
 export const MODELS_DIR = path.resolve(ROOT, env('VOICES_DIR') || 'models');
 export const WEB_DIR = path.join(ROOT, 'apps/web');
