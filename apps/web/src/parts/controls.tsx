@@ -1,0 +1,65 @@
+import type { ComponentProps, ReactNode } from 'react';
+
+const PATHS = {
+  play: 'M7 4.5v15l12-7.5z',
+  pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
+  back: 'M17 5v14L7.5 12zM5 5h2v14H5z',
+  next: 'M7 5v14l9.5-7zM17 5h2v14h-2z',
+  close: 'M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4L12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z',
+  plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
+  left: 'M14.5 5 16 6.5 10.5 12 16 17.5 14.5 19 7.5 12z',
+  right: 'M9.500 5 8 6.500 13.500 12 8 17.500 9.500 19 16.500 12z',
+  sound: 'M4 9h4l5-4.500v15L8 15H4zM15.500 8.200a5 5 0 0 1 0 7.600l-1.200-1.500a3 3 0 0 0 0-4.600zM18 5.400a9 9 0 0 1 0 13.200l-1.300-1.500a7 7 0 0 0 0-10.200z',
+  mute: 'M4 9h4l5-4.500v15L8 15H4zM16.400 9.500 18 11.100l1.600-1.600 1.200 1.200-1.600 1.600 1.600 1.600-1.200 1.200-1.600-1.600-1.600 1.600-1.200-1.200 1.600-1.600-1.600-1.600z',
+  full: 'M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z',
+  brush: 'M19.700 4.300c-1-1-2.500-.7-3.600.4l-6.300 7 2.500 2.500 7-6.300c1.100-1.100 1.400-2.600.4-3.600zM8.600 13c-2 0-3.200 1.300-3.400 3.200-.1 1.300-.8 2.200-2 2.600 1.500 1.100 3.600 1.300 5.300.6 1.600-.7 2.600-2.100 2.500-3.900z',
+  dice: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3.500 4A1.500 1.500 0 1 0 8.500 10a1.500 1.500 0 0 0 0-3zm7 7a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM12 10.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM15.500 7a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zm-7 7a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z',
+  tune: 'M4 6h9v2H4zM17 6h3v2h-3zM14 4h2v6h-2zM4 16h3v2H4zM11 16h9v2h-9zM8 14h2v6H8z',
+  eye: 'M12 5.500c4.600 0 8 3.700 9.500 6.500-1.500 2.800-4.900 6.500-9.500 6.500S4 14.800 2.500 12C4 9.200 7.400 5.500 12 5.500zm0 3a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z',
+  trash: 'M9 4h6l1 2h4v2H4V6h4zM6 10h12l-1 10H7z',
+  redo: 'M12 5a7 7 0 1 1-6.700 5h2.100A5 5 0 1 0 12 7v3.500L7 6.200 12 2z',
+  stop: 'M6 6h12v12H6z',
+} as const;
+export type IconId = keyof typeof PATHS;
+
+export const Icon = ({ id, size = 20 }: { id: IconId; size?: number }): ReactNode => (
+  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true"><path d={PATHS[id]} /></svg>
+);
+
+export function Button({ kind = 'plain', icon, children, className = '', ...rest }: ComponentProps<'button'> & { kind?: 'main' | 'plain' | 'quiet'; icon?: IconId }): ReactNode {
+  return (
+    <button type="button" className={`button button-${kind} ${className}`} {...rest}>
+      {icon && <Icon id={icon} size={18} />}
+      {children && <span>{children}</span>}
+    </button>
+  );
+}
+
+export const IconButton = ({ icon, label, size, className = '', ...rest }: ComponentProps<'button'> & { icon: IconId; label: string; size?: number }): ReactNode => (
+  <button type="button" className={`icon-button ${className}`} aria-label={label} title={label} {...rest}><Icon id={icon} size={size} /></button>
+);
+
+/** `value` from 0 to 1; without it, it just says that something is going on. */
+export const Progress = ({ value, label }: { value?: number; label: string }): ReactNode => (
+  <div className={`progress ${value === undefined ? 'progress-idle' : ''}`} role="progressbar" aria-label={label} aria-valuenow={value === undefined ? undefined : Math.round(value * 100)}>
+    <i style={value === undefined ? undefined : { transform: `scaleX(${Math.max(0.02, value)})` }} />
+  </div>
+);
+
+export function Select<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { id: T; label: string }[]; onChange: (value: T) => void }): ReactNode {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select value={value} onChange={e => onChange(e.target.value as T)}>
+        {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
+export const Switch = ({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }): ReactNode => (
+  <label className="switch">
+    <input type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} />
+    <span><b>{label}</b>{hint && <small>{hint}</small>}</span>
+  </label>
+);

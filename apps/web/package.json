@@ -1,0 +1,42 @@
+{
+  "name": "@nv/web",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@fontsource-variable/cinzel": "^6.0.0",
+    "@fontsource-variable/cormorant-garamond": "^6.0.1",
+    "@fontsource-variable/fredoka": "^6.0.0",
+    "@fontsource-variable/grenze-gotisch": "^6.0.1",
+    "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource-variable/pixelify-sans": "^6.0.0",
+    "@fontsource/almendra": "^6.0.0",
+    "@fontsource/averia-serif-libre": "^6.0.0",
+    "@fontsource/bangers": "^6.0.1",
+    "@fontsource/comic-neue": "^6.0.0",
+    "@fontsource/forum": "^6.0.0",
+    "@fontsource/im-fell-english": "^6.0.0",
+    "@fontsource/klee-one": "^6.0.0",
+    "@fontsource/londrina-solid": "^6.0.0",
+    "@fontsource/m-plus-rounded-1c": "^6.0.0",
+    "@fontsource/patrick-hand": "^6.0.1",
+    "@fontsource/special-elite": "^6.0.0",
+    "@fontsource/tilt-neon": "^6.0.1",
+    "@fontsource/zen-antique": "^6.0.0",
+    "@nv/core": "*",
+    "@nv/stage": "*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.5",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "vite": "^8.4.6"
+  }
+}
