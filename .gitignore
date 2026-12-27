@@ -2,14 +2,15 @@ node_modules/
 dist/
 .env
 *.tsbuildinfo
-package-lock.json
 
-novels/pdfs/*
-novels/projects/*
-novels/temp/*
-!novels/.gitkeep
-!novels/pdfs/.gitkeep
-!novels/projects/.gitkeep
+# Your books, with their texts, scenes and recordings.
+library/*
+!library/.gitkeep
+
+# Where the first version kept them.
+novels/
 
 *.mp3
 *.wav
+*.ogg
+*.m4a
