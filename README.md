@@ -23,17 +23,31 @@ Abre la dirección que aparece en la terminal, normalmente `http://localhost:432
 
 La primera vez encontrarás el cuento de muestra ya dirigido, así que puedes verlo sin configurar nada. Para ver un libro tuyo, arrástralo a la ventana y pulsa «Empezar a dirigir». No hay que esperar a que termine: en cuanto están las primeras escenas, ya se puede ver.
 
+## Los capítulos
+
+Al cargar un libro no se usa ninguna IA: se muestra el índice que trae el archivo o, si no trae, el que se deduce de los títulos del texto. La página del libro dice de dónde salió.
+
+Si no hay índice o está mal, «Hacerlo con IA» busca los capítulos con la IA elegida para ese libro. No se le manda el libro entero, sino un esquema con los posibles títulos y el comienzo de algunos párrafos. Los capítulos que quedan iguales conservan sus escenas, y siempre se puede volver al índice anterior.
+
+Los capítulos se dirigen de uno en uno, o varios seguidos: escribe cuántos en «Próximos capítulos» y se van haciendo en orden.
+
 ## Quién dirige
 
-Se elige en **Ajustes**, y se puede cambiar en cualquier momento.
+Se elige en **Ajustes**, con su modelo y su esfuerzo, y se puede cambiar en cualquier momento. En la página de cada libro se puede elegir otra solo para él: hará el índice y dirigirá sus capítulos.
 
 | Opción | Qué necesita | A tener en cuenta |
 |---|---|---|
 | **Claude Code** | El comando `claude` instalado y con la sesión iniciada | Usa tu plan, sin claves |
 | **API de Claude** | `ant auth login`, o `ANTHROPIC_API_KEY` en `.env` | Se paga por uso |
-| **OpenRouter** | `OPENROUTER_API_KEY` en `.env` | Sirve cualquiera de sus modelos |
+| **ChatGPT** | [Codex](https://developers.openai.com/codex) instalado y con la sesión iniciada, o `CODEX_API_KEY` en `.env` | Usa tu plan de ChatGPT |
+| **Gemini** | [Antigravity CLI](https://antigravity.google/docs/cli/headless) (`agy`) o [Gemini CLI](https://geminicli.com) (`gemini`) con la sesión iniciada, o `GEMINI_API_KEY` en `.env` | Las cuentas personales de Google [ya no funcionan en Gemini CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli). La clave solo vale con Gemini CLI |
+| **Grok** | [Grok Build](https://docs.x.ai/build/overview) (`grok`) con la sesión iniciada, o `XAI_API_KEY` en `.env` | Usa tu cuenta de xAI |
+| **OpenRouter** | `OPENROUTER_API_KEY` en `.env` | Sirve cualquiera de sus modelos. Sin elegir, DeepSeek V4.1 Flash |
 | **LM Studio** | Un modelo cargado y su servidor activo | El libro no sale de tu equipo. Cárgalo con 16.000 tokens de contexto o más; a partir de 24.000 recibe instrucciones más completas |
+| **Uno tuyo** | La dirección de un servicio compatible con la API de OpenAI y el nombre de un modelo | Se añade en Ajustes. Vale para servicios de internet o de tu red, como Ollama |
 | **Sin IA** | Nada | Dirige por palabras clave: es inmediato y más limitado |
+
+Si tu servicio pide clave, se escribe en `.env` con el nombre que muestra Ajustes: para «Mi servidor» es `AI_KEY_MI_SERVIDOR`. Las claves nuevas valen al pulsar «Volver a comprobar», sin reiniciar.
 
 Para entrar en la API de Claude sin crear una clave:
 
@@ -87,7 +101,7 @@ Si a un capítulo le faltan voces, por ejemplo porque cerraste la aplicación mi
 
 ## Cómo funciona
 
-1. **Lectura.** El archivo se convierte en capítulos y líneas: narración, diálogo o pensamiento. En los PDF se reconstruyen los párrafos a partir de la posición de las letras.
+1. **Lectura.** El archivo se convierte en capítulos y líneas: narración, diálogo o pensamiento. Los capítulos salen de su índice o de sus títulos. En los PDF se reconstruyen los párrafos a partir de la posición de las letras.
 2. **Estudio.** La IA lee una muestra del libro y prepara su biblia: estilo, personajes y lugares. Los que aparecen después se van sumando.
 3. **Dirección.** Cada capítulo se divide en tramos. La IA recibe las líneas numeradas y responde con escenas: qué líneas abarca cada una, quién está y qué pasa en cada línea. Como solo cita números, no puede alterar el texto.
 4. **Voces.** Se graba cada escena y se apunta cuándo empieza cada línea, para que la boca, el globo y la cámara vayan a la vez.
@@ -122,6 +136,7 @@ La configuración es opcional y está explicada en [.env.example](.env.example).
 
 - Los libros, las escenas y las voces se guardan en `library/`, en tu equipo.
 - Solo sale el texto que se manda a la IA que hayas elegido. Con LM Studio o sin IA no sale nada.
+- Los programas de otras empresas, como Codex o Grok Build, pueden guardar su propio historial de lo que se les pide.
 - El servidor solo atiende a este equipo, salvo que cambies `HOST`.
 - Cuando lee el navegador, se usa una voz instalada en el equipo. Si no hay ninguna de ese idioma, el navegador puede recurrir a una en línea.
 
