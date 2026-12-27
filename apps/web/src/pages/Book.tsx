@@ -1,12 +1,13 @@
 /** The programme of a book: how it is drawn, who is in it, where it happens and what can be watched. */
-import { ARTS, ids, REGISTERS, timeline, type ArtId, type Bible, type BookInfo, type ChapterInfo, type CharacterDesign, type LocationDesign, type RegisterId, type Scene } from '@nv/core';
+import { ARTS, ids, isPending, isWorking, REGISTERS, timeline, type ArtId, type Bible, type BookInfo, type ChapterInfo, type CharacterDesign, type Director, type LocationDesign, type ProviderStatus, type RegisterId, type Scene } from '@nv/core';
 import { portrait, view } from '@nv/stage/samples';
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { TopBar } from '../App.tsx';
 import { SKINS, skinVars } from '../look/skins.ts';
-import { Button, Icon, IconButton, Progress } from '../parts/controls.tsx';
+import { ModelFields } from '../parts/ai.tsx';
+import { Button, Icon, IconButton, Progress, Select } from '../parts/controls.tsx';
 import { Cover } from '../parts/Cover.tsx';
 import { CharacterFields, PlaceFields, Slider } from '../parts/editors.tsx';
 import { Preview } from '../parts/Preview.tsx';
@@ -49,12 +50,17 @@ function Programme({ book }: { book: BookInfo }): ReactNode {
   );
 }
 
-const WORKING = new Set(['queued', 'directing', 'voicing']);
+/** Null until the settings arrive. */
+function useDirector(book: BookInfo): (Director & { status: ProviderStatus | undefined }) | null {
+  const app = useStore(s => s.app);
+  if (!app) return null;
+  const { provider, model, effort } = book.director ?? app.settings;
+  return { provider, model, effort, status: app.providers.find(p => p.id === provider) };
+}
 
 function Head({ book }: { book: BookInfo }): ReactNode {
-  const navigate = useNavigate(), app = useStore(s => s.app), { bible } = book;
+  const navigate = useNavigate(), director = useDirector(book), { bible } = book;
   const done = book.chapters.findIndex(c => c.scenes.length > 0), busy = book.chapters.findIndex(c => c.status === 'queued' || c.status === 'directing'), mark = bookmarks.get(book.id);
-  const provider = app?.providers.find(p => p.id === app.settings.provider);
   const start = mark && book.chapters[mark.chapter]?.scenes.length ? mark.chapter : done;
   return (
     <header className="head">
@@ -73,11 +79,11 @@ function Head({ book }: { book: BookInfo }): ReactNode {
           </div>
         ) : (
           <>
-            <div className="row"><Button kind="main" onClick={() => void attempt(api.direct(book.id, 0))}>Empezar a dirigir</Button></div>
-            {app && (
+            <div className="row"><Button kind="main" disabled={book.index.progress !== undefined} onClick={() => void attempt(api.direct(book.id, 0))}>Empezar a dirigir</Button></div>
+            {director && (
               <p className="head-who">
-                {app.settings.provider === 'none' ? 'Sin IA: el motor improvisará con lo que reconozca en el texto.' : `Dirige ${PROVIDER_NAMES[app.settings.provider]}${app.settings.model ? ` (${app.settings.model})` : ''}.`}
-                {provider && !provider.ready && <strong> {provider.detail}.</strong>} <Link to="/ajustes">Cambiar</Link>
+                {director.provider === 'none' ? 'Sin IA: el motor improvisará con lo que reconozca en el texto.' : `Dirige ${director.status?.label ?? 'una IA que ya no está'}${director.model ? ` (${director.model})` : ''}.`}
+                {director.status && !director.status.ready && <strong> {director.status.detail}.</strong>} <a href={`#${DESK}`} onClick={e => { e.preventDefault(); document.getElementById(DESK)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>Cambiar</a>
               </p>
             )}
           </>
@@ -86,8 +92,6 @@ function Head({ book }: { book: BookInfo }): ReactNode {
     </header>
   );
 }
-
-const PROVIDER_NAMES: Record<string, string> = { 'claude-cli': 'Claude Code', 'claude-api': 'Claude', openrouter: 'OpenRouter', lmstudio: 'LM Studio', none: 'nadie' };
 
 const LAYERS: Record<RegisterId, string> = { now: 'La historia', memory: 'Los recuerdos', dream: 'Los sueños', tale: 'Los cuentos dentro del cuento' };
 
@@ -115,20 +119,101 @@ function ArtDirection({ book, bible }: { book: BookInfo; bible: Bible }): ReactN
 /* Chapters                                                             */
 /* ------------------------------------------------------------------ */
 
+const DESK = 'quien-dirige';
+
+/** Where this list of chapters comes from, and whether it can be trusted. */
+function origin({ index, chapters }: BookInfo): string {
+  const total = chapters.length, all = total === 1 ? 'un capítulo' : `${count(total)} capítulos`;
+  switch (index.from) {
+    case 'contents': return `Son los del índice que trae el archivo: ${all}.`;
+    case 'headings': return `El archivo no trae índice. Por los títulos del texto, ${total === 1 ? 'parece' : 'parecen'} ${all}.`;
+    case 'none': return total === 1 ? 'El archivo no trae índice ni títulos que se reconozcan, así que todo el texto está en un capítulo.' : `El archivo no trae índice ni títulos que se reconozcan, así que el texto está cortado en ${count(total)} partes parecidas.`;
+    case 'ai': return `Índice hecho con ${index.by ?? 'IA'}: ${all}.${index.left ? ` Quedaron fuera ${count(index.left)} palabras que no son de la historia.` : ''}`;
+    default: return `Se reconocieron al cargar el libro: ${all}.`;
+  }
+}
+
+/** The AI of this book, its index and how many chapters to direct. */
+function Desk({ book }: { book: BookInfo }): ReactNode {
+  const director = useDirector(book), providers = useStore(s => s.app?.providers), [amount, setAmount] = useState('5');
+  const { index } = book, looking = index.progress !== undefined, working = book.chapters.filter(isWorking).length, pending = book.chapters.filter(isPending).length, first = book.chapters.findIndex(isPending);
+  if (!director || !providers) return null;
+  const choose = (change: Partial<Director> | null): void => void attempt(api.edit(book.id, { director: change })).then(b => b && receive(b));
+  const send = (work: Promise<BookInfo>): void => void attempt(work).then(b => b && receive(b));
+  const name = director.status?.label ?? 'esa IA', number = Math.min(pending, Math.max(1, Math.round(Number(amount)) || 1));
+  const look = (): void => {
+    if (book.chapters.some(c => c.scenes.length) && !confirm(`¿Buscar los capítulos otra vez con ${name}? Los que queden iguales conservan sus escenas y sus voces. El índice de ahora se guarda por si quieres volver a él.`)) return;
+    send(api.index(book.id));
+  };
+  const direct = (event: FormEvent): void => {
+    event.preventDefault();
+    send(api.directNext(book.id, number));
+  };
+  return (
+    <div className="desk" id={DESK}>
+      <div className="desk-ai">
+        <h3>Quién dirige este libro</h3>
+        <div className="fields">
+          <Select label="IA" value={director.provider} options={providers.map(p => ({ id: p.id, label: p.ready ? p.label : `${p.label} (sin configurar)` }))} onChange={provider => choose({ provider })} />
+          <ModelFields director={director} status={director.status} onChange={choose} />
+        </div>
+        {director.status && !director.status.ready && <p className="desk-trouble" role="alert">{director.status.detail}.</p>}
+        <p className="hint">
+          {book.director ? 'Elegida solo para este libro. ' : 'Es la de Ajustes. Lo que cambies aquí vale solo para este libro. '}
+          {book.director && <button type="button" className="desk-link" onClick={() => choose(null)}>Usar la de Ajustes</button>}
+        </p>
+      </div>
+
+      <div className="desk-index">
+        <h3>Índice de capítulos</h3>
+        <p>{origin(book)}</p>
+        {looking ? (
+          <div className="desk-looking" role="status">
+            <span>Buscando los capítulos con {name}</span>
+            <Progress value={index.progress || undefined} label="Buscando los capítulos" />
+            <Button onClick={() => send(api.stopAll(book.id))}>Parar</Button>
+          </div>
+        ) : (
+          <div className="row">
+            <Button kind={index.from === 'none' ? 'main' : 'plain'} disabled={director.provider === 'none' || working > 0} onClick={look}>{index.from === 'ai' ? 'Rehacerlo con IA' : 'Hacerlo con IA'}</Button>
+            {index.undo && <Button kind="quiet" icon="redo" disabled={working > 0} onClick={() => send(api.undoIndex(book.id))}>Volver al anterior</Button>}
+          </div>
+        )}
+        {index.error && !looking && <p className="desk-trouble" role="alert">No se pudo hacer el índice. {index.error}</p>}
+        {!looking && (working > 0 ? <p className="hint">Mientras se dirige algún capítulo, el índice no se puede cambiar.</p> : director.provider === 'none' && <p className="hint">Para hacerlo hace falta elegir una IA.</p>)}
+      </div>
+
+      <form className="desk-order" onSubmit={direct}>
+        {pending > 0 ? (
+          <>
+            {pending === 1 ? <b>Queda un capítulo por dirigir.</b> : <label>Próximos capítulos <input type="number" inputMode="numeric" min={1} max={pending} value={Number(amount) > pending ? String(pending) : amount} disabled={looking} onChange={e => setAmount(e.target.value)} /></label>}
+            <Button kind="main" type="submit" disabled={looking}>Dirigir</Button>
+            {number < pending && <Button kind="quiet" disabled={looking} onClick={() => setAmount(String(pending))}>Todos los que faltan ({count(pending)})</Button>}
+            <p className="hint">{pending === 1 ? 'Es' : 'Van en orden, desde'} el {first + 1}{book.chapters[first]?.title ? `, «${book.chapters[first].title}»` : ''}.</p>
+          </>
+        ) : <p>{working ? 'Todos los capítulos están dirigidos o en marcha.' : 'Todos los capítulos están dirigidos.'}</p>}
+        {working > 0 && <Button icon="stop" onClick={() => send(api.stopAll(book.id))}>Parar {working === 1 ? 'el que está en marcha' : `los ${count(working)} en marcha`}</Button>}
+      </form>
+    </div>
+  );
+}
+
 function Chapters({ book }: { book: BookInfo }): ReactNode {
   const records = useStore(s => Boolean(s.app?.settings.voices && s.app.voices.some(v => v.language === book.language.slice(0, 2))));
+  const { edition, progress } = book.index;
   return (
     <section>
       <h2>Capítulos</h2>
+      {book.format !== 'demo' && <Desk book={book} />}
       <ol className="chapters">
-        {book.chapters.map((info, n) => <Chapter key={n} book={book.id} bible={book.bible} n={n} info={info} started={Boolean(book.bible)} records={records} news={`${info.status}/${info.progress ?? ''}/${info.edition}/${info.error ?? ''}/${info.notice ?? ''}`} />)}
+        {book.chapters.map((info, n) => <Chapter key={`${edition}/${n}`} locked={progress !== undefined} book={book.id} bible={book.bible} n={n} info={info} started={Boolean(book.bible)} records={records} news={`${info.status}/${info.progress ?? ''}/${info.edition}/${info.error ?? ''}/${info.notice ?? ''}`} />)}
       </ol>
     </section>
   );
 }
 
 /** Long novels have hundreds of chapters and an event arrives several times a second: only what changed is drawn again. */
-const Chapter = memo(function Chapter({ book, bible, n, info, started, records }: { book: string; bible: Bible | null; n: number; info: ChapterInfo; started: boolean; records: boolean; news: string }): ReactNode {
+const Chapter = memo(function Chapter({ book, bible, n, info, started, records, locked }: { book: string; bible: Bible | null; n: number; info: ChapterInfo; started: boolean; records: boolean; locked: boolean; news: string }): ReactNode {
   const ref = useRef<HTMLLIElement>(null), near = useNear(ref), directed = info.scenes.length > 0;
   const scenes = useScenes(book, n, info, near && directed), { status } = info, name = info.title || `Capítulo ${n + 1}`;
   const length = scenes ? scenes.reduce((sum, s) => sum + timeline(s).duration, 0) : (info.words / 150) * 60;
@@ -140,15 +225,15 @@ const Chapter = memo(function Chapter({ book, bible, n, info, started, records }
         <h3>{directed ? <Link to={`/ver/${book}/${n + 1}`}>{name}</Link> : name}</h3>
         <p>{directed && `${info.scenes.length} ${info.scenes.length === 1 ? 'escena' : 'escenas'}, `}{span(length)}</p>
         <div className="row">
-          {status === 'idle' && <Button onClick={() => direct()}>Dirigir</Button>}
-          {status === 'error' && <Button onClick={() => direct(directed)}>Reintentar</Button>}
+          {status === 'idle' && <Button disabled={locked} onClick={() => direct()}>Dirigir</Button>}
+          {status === 'error' && <Button disabled={locked} onClick={() => direct(directed)}>Reintentar</Button>}
           {(status === 'queued' || status === 'directing') && <IconButton icon="stop" label={status === 'queued' ? 'Quitar de la cola' : 'Parar'} onClick={() => void attempt(api.stop(book, n))} />}
-          {status === 'ready' && records && info.voiced < info.scenes.length && <Button onClick={() => void attempt(api.voice(book, n))}>Grabar voces</Button>}
-          {status === 'ready' && directed && <IconButton icon="redo" label="Dirigir de nuevo" onClick={() => { if (confirm(`¿Dirigir de nuevo «${name}»? Se perderán sus escenas y sus voces actuales.`)) direct(true); }} />}
+          {status === 'ready' && records && info.voiced < info.scenes.length && <Button disabled={locked} onClick={() => void attempt(api.voice(book, n))}>Grabar voces</Button>}
+          {status === 'ready' && directed && <IconButton icon="redo" label="Dirigir de nuevo" disabled={locked} onClick={() => { if (confirm(`¿Dirigir de nuevo «${name}»? Se perderán sus escenas y sus voces actuales.`)) direct(true); }} />}
           {directed && <Link className="icon-button chapter-play" to={`/ver/${book}/${n + 1}`} aria-label={`Ver ${name}`} title="Ver"><Icon id="play" /></Link>}
         </div>
       </div>
-      {WORKING.has(status) && (
+      {isWorking(info) && (
         <div className="chapter-work" role="status">
           <span>{status === 'queued' ? 'En cola' : status === 'voicing' ? `Grabando voces: ${info.voiced} de ${info.scenes.length}` : !started ? 'Decidiendo cómo se ve el libro' : 'Dirigiendo'}</span>
           {status !== 'queued' && <Progress value={info.progress || undefined} label={name} />}
@@ -159,7 +244,7 @@ const Chapter = memo(function Chapter({ book, bible, n, info, started, records }
       {bible && directed && <Storyboard book={book} n={n} bible={bible} scenes={scenes} expected={info.scenes.length} />}
     </li>
   );
-}, (a, b) => a.news === b.news && a.bible === b.bible && a.started === b.started && a.records === b.records);
+}, (a, b) => a.news === b.news && a.bible === b.bible && a.started === b.started && a.records === b.records && a.locked === b.locked);
 
 function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
   const [near, setNear] = useState(false);
@@ -336,7 +421,7 @@ function About({ book }: { book: BookInfo }): ReactNode {
         <fieldset>
           <legend>Quién narra</legend>
           {(['low', 'high'] as const).map(v => (
-            <label key={v}><input type="radio" name="narrator" checked={book.narrator === v} onChange={() => void attempt(api.edit(book.id, { narrator: v })).then(b => { if (b) { receive(b); if (b.chapters.some(c => c.voiced)) say('Las voces de los capítulos dirigidos se están grabando otra vez.'); } })} />{v === 'low' ? 'Una voz grave' : 'Una voz aguda'}</label>
+            <label key={v}><input type="radio" name="narrator" checked={book.narrator === v} disabled={book.index.progress !== undefined} onChange={() => void attempt(api.edit(book.id, { narrator: v })).then(b => { if (b) { receive(b); if (b.chapters.some(c => c.voiced)) say('Las voces de los capítulos dirigidos se están grabando otra vez.'); } })} />{v === 'low' ? 'Una voz grave' : 'Una voz aguda'}</label>
           ))}
         </fieldset>
       )}

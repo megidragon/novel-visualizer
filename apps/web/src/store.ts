@@ -105,10 +105,27 @@ export const refreshState = async (): Promise<void> => {
   if (app) setState({ app });
 };
 
-const adopt = (settings: Settings): void => setState(s => ({ app: s.app && { ...s.app, settings } }));
+function adopt(settings: Settings): void {
+  const own = (s: Settings | undefined): string => JSON.stringify(s?.custom), changed = own(getState().app?.settings) !== own(settings);
+  setState(s => ({ app: s.app && { ...s.app, settings } }));
+  // Only the server knows whether a new service answers.
+  if (changed) void refreshState();
+}
 
 export async function saveSettings(change: Partial<Settings>): Promise<void> {
   const settings = await attempt(api.settings(change));
+  if (settings) adopt(settings);
+}
+
+/** Resolves to the settings with it, or to nothing if something has to be corrected. */
+export async function saveProvider(provider: Parameters<typeof api.setProvider>[0]): Promise<Settings | undefined> {
+  const settings = await attempt(api.setProvider(provider));
+  if (settings) adopt(settings);
+  return settings;
+}
+
+export async function removeProvider(id: string): Promise<void> {
+  const settings = await attempt(api.removeProvider(id));
   if (settings) adopt(settings);
 }
 

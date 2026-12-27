@@ -72,6 +72,22 @@
 .arts select { height: auto; padding: 4px 26px 4px 0; border-radius: 0; background-color: transparent; background-position: right 6px center, right 0 center; box-shadow: none; font-size: 1.5rem; line-height: 1.25; }
 .arts p { grid-column: 1 / -1; max-width: 74ch; margin-top: 14px; color: var(--soft); }
 
+.desk { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 26px clamp(24px, 4vw, 56px); margin-bottom: 34px; padding: clamp(18px, 2.4vw, 30px); border-radius: min(var(--radius), 14px); background: color-mix(in oklab, var(--ink) 4%, var(--paper)); scroll-margin: 20px; }
+.desk h3 { margin-bottom: 14px; }
+.desk-ai, .desk-index { min-width: 0; }
+.desk-ai .fields { grid-template-columns: minmax(0, 1fr); }
+.desk .hint { margin-top: 12px; }
+.desk-link { padding: 0; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
+.desk-trouble { margin-top: 12px; max-width: 66ch; font-size: 0.95rem; font-weight: 600; overflow-wrap: anywhere; }
+.desk-index .row { margin-top: 16px; }
+.desk-looking { display: grid; justify-items: start; gap: 12px; margin-top: 16px; }
+.desk-looking .progress { width: 100%; }
+.desk-order { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 22px; border-top: 1px solid var(--line); }
+.desk-order label { font-weight: 600; }
+.desk-order input { width: 5em; height: 42px; margin-left: 0.5em; padding: 0 6px 0 12px; border: 0; border-radius: min(var(--radius), 12px); background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); font-variant-numeric: tabular-nums; }
+.desk-order .hint { flex-basis: 100%; margin-top: 0; }
+.desk .field input, .desk select { background-color: var(--paper); }
+
 .chapter { padding: 16px 0 18px; border-top: 1px solid var(--line); }
 .chapters > li:last-child { border-bottom: 1px solid var(--line); }
 .chapter-line { display: grid; grid-template-columns: 2.6em minmax(0, 1fr) auto auto; align-items: center; gap: 4px 16px; min-height: 44px; }
@@ -159,6 +175,8 @@
 .providers em { font-style: normal; font-size: 0.9rem; color: var(--soft); text-align: right; max-width: 20ch; }
 .providers em.ready { color: inherit; font-weight: 600; }
 .settings .fields { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.settings .fields:empty { display: none; }
+.own { display: grid; gap: 16px; padding: clamp(16px, 2.4vw, 24px); border-radius: min(var(--radius), 14px); background: color-mix(in oklab, var(--ink) 4%, var(--paper)); }
 .voices li + li { margin-top: 4px; }
 
 /* ---- Narrow windows ---------------------------------------------- */
@@ -185,6 +203,7 @@
   .front-cover { width: 190px; }
   .head { grid-template-columns: minmax(0, 1fr); }
   .head-cover { width: 170px; }
+  .desk { grid-template-columns: minmax(0, 1fr); }
   .chapter-line { grid-template-columns: 1.8em minmax(0, 1fr) auto; gap: 2px 8px; }
   .chapter-line > p { grid-column: 2; grid-row: 2; }
   .chapter-line .row { grid-row: 1 / 3; grid-column: 3; min-width: 0; }
