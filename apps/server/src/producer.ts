@@ -1,0 +1,274 @@
+/**
+ * Takes chapters from text to something that can be watched.
+ *
+ * Two lines of work run at the same time: one directs chapters in order, since
+ * each one may introduce people the next one needs, and the other records the
+ * voices of scenes as soon as their direction is final.
+ */
+import type { BookInfo, ChapterInfo, Scene, Settings, Usage } from '@nv/core';
+import { ModelError, openModel, type Model } from './ai/index.ts';
+import { directChapter, surveyBook } from './direct/director.ts';
+import type { Library } from './library.ts';
+import type { Recorder } from './voices/index.ts';
+
+interface Job {
+  book: BookInfo;
+  chapter: number;
+  info: ChapterInfo;
+  abort: AbortController;
+  /** Recordings that have been ordered and not delivered. */
+  pending: number;
+  /** New scenes have already replaced the old ones. */
+  replaced: boolean;
+}
+
+interface Take {
+  job: Job;
+  scenes: Scene[];
+  scene: Scene;
+}
+
+export interface ProducerOptions {
+  library: Library;
+  recorder: Recorder;
+  settings: () => Settings;
+  /** Tests bring their own model. */
+  open?: (settings: Settings) => Promise<Model | null>;
+}
+
+export class Producer {
+  private readonly library: Library;
+  private readonly recorder: Recorder;
+  private readonly settings: () => Settings;
+  private readonly open: (settings: Settings) => Promise<Model | null>;
+  /** Everything from the moment it is asked for until it is finished. */
+  private readonly active = new Set<Job>();
+  private queue: Job[] = [];
+  private takes: Take[] = [];
+  private directing = false;
+  private recording = false;
+
+  constructor({ library, recorder, settings, open = openModel }: ProducerOptions) {
+    this.library = library;
+    this.recorder = recorder;
+    this.settings = settings;
+    this.open = open;
+  }
+
+  get busy(): boolean {
+    return this.active.size > 0;
+  }
+
+  private start(book: BookInfo, chapter: number): Job | null {
+    const info = book.chapters[chapter];
+    if (!info) return null;
+    for (const job of this.active) if (job.book === book && job.chapter === chapter) return null;
+    const job: Job = { book, chapter, info, abort: new AbortController(), pending: 0, replaced: false };
+    this.active.add(job);
+    delete info.error;
+    delete info.notice;
+    delete info.progress;
+    return job;
+  }
+
+  private end(job: Job, status: ChapterInfo['status']): void {
+    this.active.delete(job);
+    job.info.status = status;
+    delete job.info.progress;
+    this.library.hold(job.book, job.chapter, null);
+    this.library.touch(job.book);
+  }
+
+  /** Queues a chapter. Directing it again replaces what it had. */
+  direct(book: BookInfo, chapter: number, again = false): void {
+    if (book.chapters[chapter]?.scenes.length && !again) return;
+    const job = this.start(book, chapter);
+    if (!job) return;
+    job.info.status = 'queued';
+    this.queue.push(job);
+    this.library.touch(book);
+    void this.work();
+  }
+
+  /** Records the scenes that have no voice, or all of them. */
+  async voice(book: BookInfo, chapter: number, again = false): Promise<void> {
+    if (!book.chapters[chapter]?.scenes.length || !this.recorder.speaks(book.language)) return;
+    const job = this.start(book, chapter);
+    if (!job) return;
+    job.info.status = 'voicing';
+    const scenes = await this.library.scenes(book, chapter);
+    if (again) {
+      await this.library.dropAudio(book, scenes.flatMap(scene => scene.audio?.file ?? []));
+      for (const scene of scenes) delete scene.audio;
+      await this.library.saveScenes(book, chapter, scenes);
+    }
+    if (job.abort.signal.aborted) return;
+    this.library.hold(book, chapter, scenes);
+    this.library.touch(book);
+    this.record(job, scenes, scenes.filter(scene => !scene.audio));
+    this.settle(job);
+  }
+
+  cancel(book: BookInfo, chapter?: number): void {
+    for (const job of [...this.active]) {
+      if (job.book !== book || (chapter !== undefined && job.chapter !== chapter)) continue;
+      job.abort.abort();
+      this.queue = this.queue.filter(other => other !== job);
+      this.takes = this.takes.filter(take => take.job !== job);
+      const half = job.replaced && job.info.status === 'directing';
+      this.end(job, job.info.scenes.length && !half ? 'ready' : 'idle');
+      // Half a chapter would stop in the middle of the story without a word.
+      if (half) void this.library.saveScenes(book, job.chapter, []);
+    }
+  }
+
+  private async work(): Promise<void> {
+    if (this.directing) return;
+    this.directing = true;
+    try {
+      for (let job = this.queue.shift(); job; job = this.queue.shift()) {
+        try {
+          await this.produce(job);
+        } catch (error) {
+          if (!job.abort.signal.aborted) this.fail(job, error);
+        } finally {
+          if (job.book.surveying) {
+            job.book.surveying = false;
+            this.library.touch(job.book);
+          }
+        }
+      }
+    } finally {
+      this.directing = false;
+    }
+  }
+
+  private fail(job: Job, error: unknown): void {
+    if (!(error instanceof ModelError)) console.error(error);
+    this.takes = this.takes.filter(take => take.job !== job);
+    const { info } = job, reason = error instanceof Error ? error.message : String(error);
+    if (info.scenes.length && !job.replaced) {
+      // Directing it again did not work, but what it had is still whole.
+      this.end(job, 'ready');
+      info.notice = `No se pudo dirigir de nuevo. ${reason}`;
+    } else {
+      this.end(job, 'error');
+      info.error = reason;
+    }
+    // The chapters waiting behind would fail for the same reason.
+    for (const other of this.queue) this.end(other, other.info.scenes.length ? 'ready' : 'idle');
+    this.queue = [];
+  }
+
+  private async produce(job: Job): Promise<void> {
+    const { library } = this;
+    const { book, chapter, info } = job;
+    const { signal } = job.abort;
+    const settings = this.settings();
+    const card = { title: book.title, author: book.author, language: book.language };
+    const watcher = {
+      signal,
+      onUsage: (usage: Usage): void => {
+        for (const key of ['calls', 'input', 'output'] as const) book.usage[key] += usage[key];
+      },
+      onNotice: (message: string): void => {
+        info.notice = [info.notice, message].filter(Boolean).join(' ');
+        library.touch(book);
+      },
+      onProgress: (fraction: number): void => {
+        if (signal.aborted) return;
+        info.progress = fraction;
+        library.touch(book);
+      },
+    };
+
+    info.status = 'directing';
+    watcher.onProgress(0);
+    const model = await this.open(settings);
+    if (!book.bible) {
+      book.surveying = true;
+      library.touch(book);
+      const chapters = await Promise.all(book.chapters.map((_, i) => library.lines(book, i)));
+      const bible = await surveyBook(card, book.chapters.map(c => c.title), chapters, model, watcher);
+      signal.throwIfAborted();
+      book.bible = bible;
+      book.surveying = false;
+      watcher.onProgress(0);
+    }
+
+    const old = (await library.scenes(book, chapter)).flatMap(scene => scene.audio?.file ?? []);
+    const before = chapter > 0 ? await library.scenes(book, chapter - 1) : [];
+    const lines = await library.lines(book, chapter);
+    const voices = settings.voices && this.recorder.speaks(book.language);
+    /** One array for everyone: the recorder writes into the same scenes that are being saved. */
+    const live: Scene[] = [];
+    let ordered = 0;
+    const order = (until: number): void => {
+      if (voices) this.record(job, live, live.slice(ordered, until));
+      ordered = Math.max(ordered, until);
+    };
+    await directChapter({ book: card, chapter, title: info.title, lines, bible: book.bible, previous: before[before.length - 1] ?? null, model }, {
+      ...watcher,
+      onScenes: scenes => {
+        if (signal.aborted) return;
+        if (!job.replaced) void library.dropAudio(book, old);
+        job.replaced = true;
+        live.splice(0, live.length, ...scenes);
+        library.hold(book, chapter, live);
+        void library.saveScenes(book, chapter, live);
+        // The last scene may still grow with the next stretch of text.
+        order(live.length - 1);
+      },
+    });
+    signal.throwIfAborted();
+    if (!live.length) throw new Error('No encontré nada que dirigir en este capítulo.');
+    info.status = 'voicing';
+    order(live.length);
+    this.settle(job);
+  }
+
+  private record(job: Job, scenes: Scene[], wanted: readonly Scene[]): void {
+    job.pending += wanted.length;
+    this.takes.push(...wanted.map(scene => ({ job, scenes, scene })));
+    void this.listen();
+  }
+
+  private async listen(): Promise<void> {
+    if (this.recording) return;
+    this.recording = true;
+    try {
+      for (let take = this.takes.shift(); take; take = this.takes.shift()) {
+        const { job, scenes, scene } = take;
+        const { book, chapter, info } = job;
+        try {
+          const audio = await this.recorder.record({
+            scene, characters: book.bible?.characters ?? [], language: book.language, narrator: book.narrator, target: this.library.audioTarget(book, scene),
+          });
+          if (job.abort.signal.aborted) {
+            if (audio) await this.library.dropAudio(book, [audio.file]);
+            continue;
+          }
+          if (audio && audio.cues.length === scene.beats.length) scene.audio = audio;
+          await this.library.saveScenes(book, chapter, scenes);
+        } catch (error) {
+          if (job.abort.signal.aborted) continue;
+          console.error(error);
+          info.notice = 'Faltan voces por grabar en este capítulo; el navegador leerá esas escenas.';
+        }
+        job.pending--;
+        this.settle(job);
+      }
+    } finally {
+      this.recording = false;
+    }
+  }
+
+  /** A chapter is ready when it is directed and none of its scenes waits for a voice. */
+  private settle(job: Job): void {
+    if (!this.active.has(job) || job.info.status !== 'voicing') return;
+    if (job.pending > 0) {
+      job.info.progress = 1 - job.pending / Math.max(1, job.info.scenes.length);
+      this.library.touch(job.book);
+    } else this.end(job, 'ready');
+  }
+}

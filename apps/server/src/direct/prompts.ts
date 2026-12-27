@@ -1,0 +1,161 @@
+/**
+ * What the model is told.
+ *
+ * The instructions are identical for every chapter of every book, so providers
+ * can cache them; everything that changes goes in the prompt.
+ */
+import {
+  ACCESSORIES, AGES, ARTS, BACKDROPS, BEARDS, BLUEPRINT_GUIDE, BUILDS, BookSurvey, ChapterDirection, CULTURES, describeCatalog, EMOTIONS, FIGURES, FLORA, FX, HAIRS,
+  HEADWEARS, HELD, LANDFORMS, LAYOUTS, MARKS, MOODS, MOVES, OUTFITS, plain, POSES, PROPS, REGISTERS, ROOMS, SHOTS, SPECIES, STRUCTURES, SURFACES, TIMES, TRAITS, WATERS, WEATHERS,
+  type ArtPlan, type Bible, type CharacterDesign, type Entry, type Line, type LocationDesign, type Scene,
+} from '@nv/core';
+
+type Lists = [name: string, catalog: Record<string, Entry>][];
+
+const STYLES: Lists = [['art', ARTS]];
+const PEOPLE: Lists = [
+  ['species', SPECIES], ['figure', FIGURES], ['age', AGES], ['build', BUILDS], ['hair', HAIRS], ['beard', BEARDS], ['outfit', OUTFITS], ['headwear', HEADWEARS],
+  ['accessory', ACCESSORIES], ['trait', TRAITS], ['held', HELD],
+];
+const WORLD: Lists = [
+  ['room', ROOMS], ['land', LANDFORMS], ['ground', SURFACES], ['water', WATERS], ['backdrop', BACKDROPS], ['flora', FLORA], ['culture', CULTURES],
+  ['layout', LAYOUTS], ['structure', STRUCTURES], ['prop', PROPS],
+];
+const ACTION: Lists = [
+  ['time', TIMES], ['weather', WEATHERS], ['mood', MOODS], ['mark', MARKS], ['pose', POSES], ['emotion', EMOTIONS], ['shot', SHOTS], ['move', MOVES], ['fx', FX],
+];
+
+const vocabulary = (lists: Lists, small: boolean): string => lists.map(([name, catalog]) => describeCatalog(name, catalog, !small)).join('\n');
+
+const DESIGN_PEOPLE = `Every character must be recognisable from far away: give each one a different silhouette (build, height, hair, headwear, outfit) and a different main colour. What the text says always wins; where it says nothing, invent something that suits them. Do not dress everyone alike, and do not give everyone the same skin and hair. Animals and monsters have no use for hair or outfit; they can wear headwear, a cape, a scarf, a necklace, glasses, goggles or a satchel, but only if the story dresses them or it suits a tale. "name" is what the book calls them most often; every other name, title or nickname goes in "aliases".`;
+
+const DESIGN_PLACES = `Every place needs its own silhouette, light and colours: vary land, backdrop, culture, flora, structures and colours so that no two places could be confused. Choose props that tell what happens there.`;
+
+export const surveySystem = (small: boolean): string => `You are the art director of an animated book. A procedural 3D engine performs a novel line by line while a voice reads it. The engine has no pictures: everything it shows is built from the vocabulary below, so your job is to choose well. You will read a sample of the book and decide how it looks from the first page to the last.
+
+# Style
+Each art style is a complete visual language, not a filter. Choose "now" for what this particular book is: its setting, its tradition, its tone, its narrator. Prefer the style that gives this book a face of its own over the safe choice. "memory", "dream" and "tale" must look clearly different from "now" and from each other, because the change of style is what tells the reader that reality has changed.
+
+# Characters
+List the people and creatures that matter, main ones first. ${DESIGN_PEOPLE}
+
+# Places
+List the places where the story will spend its time. ${DESIGN_PLACES}
+
+# Builds
+If the book has a memorable object or landmark that the prop list lacks, sculpt it (3 at most) and use its id in the props of a place.
+${BLUEPRINT_GUIDE}
+
+# Vocabulary
+Use only these ids. Text in brackets explains the id before it.
+${vocabulary([...STYLES, ...PEOPLE, ...WORLD], small)}
+
+# Answer
+One JSON object and nothing else, with exactly these fields:
+${BookSurvey.doc()}`;
+
+export const chapterSystem = (small: boolean): string => `You are the director of an animated book. A procedural 3D engine performs a novel line by line while a voice reads it. You receive a numbered stretch of the book and answer with its direction: where each scene happens, who is there, who speaks, how they act and what the camera does. You never write or change the text; you refer to its lines by number.
+
+Kinds of line: N narration, D dialogue, T thought, --- a break printed in the book. A + means that the line goes on in the same paragraph as the one before: a D+ after a short N+ is nearly always the same voice, and a D without + is nearly always somebody else.
+
+# Scenes
+Start a new scene when the place, the time or the layer of reality changes, typically every 15 to 60 lines. The first scene starts at the first line. If the stretch continues the previous scene, use the same place, time and register.
+- place: an id from the list you are given, or one you add in newPlaces.
+- time, weather and mood: what the text says or implies. Let them move with the story.
+- register: "now" for the present of the story; "memory" for flashbacks; "dream" for dreams, visions and inner worlds; "tale" for a story told inside the story. Each one is drawn in another art style, so use them only when the text really leaves the present.
+- cast: who is physically there, where they stand and how they begin. Marks are as seen by the camera. Whoever arrives later starts "offstage": an act that gives them a mark brings them in, and an act with the mark "offstage" takes someone out.
+- props: only things of this scene that are not already part of the place.
+
+# Voices
+Say who speaks every D line, also when the narrator interrupts a speech and it goes on two lines later. Add T lines when you know whose thought it is.
+
+# Cues
+Cues are the moments when something visible changes: someone enters, sits, strikes, bows or weeps, a thing is revealed, the tension turns. Write one every 2 to 5 lines.
+- acts: the pose, feeling, mark or object in hand of whoever changes: they draw the sword, light the lantern, open the letter. Listeners react too.
+- shot and on: only when you want a particular image. The engine covers ordinary talk by itself. Look for variety: the detail of a letter, a low angle of whoever dominates, a wide shot of someone alone.
+- fx: only for what the text shows, such as magic, blows, fire, light or thunder.
+
+# New people and places
+Add to newCharacters whoever speaks or acts here and is not listed yet. ${DESIGN_PEOPLE}
+Add to newPlaces the places that are not listed yet. ${DESIGN_PLACES} Do not redefine what is already listed.
+${small ? '' : `Add to newBuilds an object only when it matters and the prop list has nothing like it.\n${BLUEPRINT_GUIDE}\n`}
+# Vocabulary
+Use only these ids. Text in brackets explains the id before it.
+${vocabulary([...PEOPLE, ...WORLD, ...ACTION], small)}
+
+# Answer
+One JSON object and nothing else, with exactly these fields:
+${ChapterDirection.doc()}`;
+
+export interface BookCard {
+  title: string;
+  author: string;
+  language: string;
+}
+
+const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English', fr: 'French', pt: 'Portuguese', it: 'Italian', de: 'German', ca: 'Catalan' };
+export const languageName = (code: string): string => LANGUAGES[code.slice(0, 2)] ?? code;
+
+export function surveyPrompt(book: BookCard, sample: string, chapters: readonly string[], names: readonly string[]): string {
+  return [
+    `BOOK: ${book.title}${book.author ? `, by ${book.author}` : ''}. Language: ${languageName(book.language)}.`,
+    `CHAPTERS (${chapters.length}): ${chapters.slice(0, 40).join(' | ')}${chapters.length > 40 ? ' | …' : ''}`,
+    names.length ? `NAMES THAT APPEAR MOST: ${names.join(', ')}` : '',
+    `SAMPLE\n${sample}`,
+    'Now decide how this book looks. Answer with the JSON object only.',
+  ].filter(Boolean).join('\n\n');
+}
+
+const person = (c: CharacterDesign): string => {
+  const names = c.aliases.length ? `${c.name} (${c.aliases.join(', ')})` : c.name;
+  const looks = [c.species === 'human' ? '' : c.species, c.figure === 'neutral' ? '' : c.figure, c.age].filter(Boolean).join(' ');
+  return `${c.id}: ${names}; ${looks}${c.role ? `; ${c.role}` : ''}`;
+};
+
+const location = (p: LocationDesign): string => `${p.id}: ${p.name}; ${p.inside ? p.room : `${p.land}, ${p.culture}`}`;
+
+/** Long books collect hundreds of people. The model gets the ones this stretch can involve and just the names of the rest. */
+function relevant(bible: Bible, text: string, previous: Scene | null): { people: CharacterDesign[]; others: CharacterDesign[]; places: LocationDesign[]; elsewhere: LocationDesign[] } {
+  const flat = ` ${plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const named = (names: string[]): boolean => names.some(name => plain(name).split(/[^\p{L}\p{N}]+/u).some(word => word.length > 2 && flat.includes(` ${word} `)));
+  const present = new Set(previous?.cast.map(c => c.who));
+  const people = bible.characters.filter((c, i) => i < 8 || present.has(c.id) || named([c.name, ...c.aliases]));
+  const places = bible.places.filter((p, i) => i < 6 || i >= bible.places.length - 8 || p.id === previous?.place || named([p.name]));
+  return {
+    people, places,
+    others: bible.characters.filter(c => !people.includes(c)).slice(-120),
+    elsewhere: bible.places.filter(p => !places.includes(p)).slice(-60),
+  };
+}
+
+const planLine = (plan: ArtPlan): string => (Object.keys(REGISTERS) as (keyof typeof REGISTERS)[]).map(register => `${register} = ${plan[register]}`).join(', ');
+
+export interface Stretch {
+  book: BookCard;
+  chapterTitle: string;
+  part: number;
+  parts: number;
+  lines: readonly Line[];
+  start: number;
+  end: number;
+  bible: Bible;
+  previous: Scene | null;
+}
+
+export function chapterPrompt(stretch: Stretch): string {
+  const { book, bible, lines, start, end, previous } = stretch;
+  const text = lines.slice(start, end);
+  const { people, others, places, elsewhere } = relevant(bible, text.map(l => l.text).join(' '), previous);
+  const numbered = text.map((line, i) => (line.kind === 'b' ? `${start + i} ---` : `${start + i} ${line.kind.toUpperCase()}${line.same ? '+' : ''} ${line.text}`)).join('\n');
+  return [
+    `BOOK: ${book.title}${book.author ? `, by ${book.author}` : ''}. Language: ${languageName(book.language)}.${bible.logline ? ` ${bible.logline}` : ''}`,
+    `ART: ${planLine(bible.arts)}`,
+    `CHARACTERS\n${people.map(person).join('\n') || 'none yet'}${others.length ? `\nalso known: ${others.map(c => c.id).join(', ')}` : ''}`,
+    `PLACES\n${places.map(location).join('\n') || 'none yet'}${elsewhere.length ? `\nalso known: ${elsewhere.map(p => p.id).join(', ')}` : ''}`,
+    bible.builds.length ? `CUSTOM PROPS\n${bible.builds.slice(-20).map(b => `${b.id}: ${b.name}`).join('\n')}` : '',
+    previous ? `PREVIOUS SCENE: ${previous.title}; place ${previous.place}; ${previous.time}; ${previous.register}; cast ${previous.cast.map(c => c.who).join(', ') || 'nobody'}` : '',
+    `CHAPTER: ${stretch.chapterTitle}${stretch.parts > 1 ? ` (part ${stretch.part} of ${stretch.parts})` : ''}, lines ${start} to ${end - 1}`,
+    `TEXT\n${numbered}`,
+    'Direct these lines. Answer with the JSON object only.',
+  ].filter(Boolean).join('\n\n');
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@nv/server",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@hono/node-server": "^2.2.0",
+    "@nv/core": "*",
+    "espeak-ng": "^1.0.2",
+    "fflate": "^0.8.4",
+    "hono": "^5.0.6",
+    "node-html-parser": "^9.0.23",
+    "onnxruntime-node": "^1.31.1",
+    "pdfjs-dist": "^6.5.438",
+    "vite": "^8.4.6"
+  }
+}
