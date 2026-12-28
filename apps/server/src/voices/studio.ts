@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { CharacterDesign, NarratorVoice, Scene, SceneAudio, VoiceBankInfo } from '@nv/core';
+import { pauseAfter, type CharacterDesign, type NarratorVoice, type Scene, type SceneAudio, type VoiceBankInfo } from '@nv/core';
 import * as ort from 'onnxruntime-node';
 import { castCharacter, castNarrator, type Speaker, type Voice } from './casting.ts';
 import { phonemize, sentences, type Clause } from './phonemes.ts';
@@ -158,8 +158,15 @@ export class VoiceStudio {
     let now = parts[0].length;
     const cues: SceneAudio['cues'] = [];
     for (const { beat, voice, sentences: spoken } of plans) {
-      const model = this.models.find(m => m.file === voice.speaker.model);
+      const model = this.models.find(m => m.file === voice.speaker.model), breath = silence((beat.kind === 'n' ? 0.32 : 0.26) + pauseAfter(beat), rate);
       if (!model) continue;
+      if (!spoken.length) {
+        // A moment without words is also heard.
+        cues.push({ start: round(now / rate), end: round(now / rate) });
+        parts.push(breath);
+        now += breath.length;
+        continue;
+      }
       const own: Float32Array[] = [];
       for (const [i, clauses] of spoken.entries()) {
         const text = clauses.map(clause => `${phonemes.get(clause) ?? ''}${clause.mark}`).join(' ');
@@ -173,8 +180,8 @@ export class VoiceStudio {
       const effect = voice.effect ?? (beat.kind === 't' ? 'thought' : scene.register === 'dream' ? 'dream' : undefined);
       const wet = effect ? level(applyEffect(dry, rate, effect), LEVEL) : dry;
       cues.push({ start: round(now / rate), end: round((now + dry.length) / rate) });
-      parts.push(wet, silence(beat.kind === 'n' ? 0.32 : 0.26, rate));
-      now += wet.length + parts[parts.length - 1].length;
+      parts.push(wet, breath);
+      now += wet.length + breath.length;
     }
     parts.push(silence(0.5, rate));
     const samples = concat(parts);

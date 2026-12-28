@@ -64,7 +64,7 @@ export class Library {
         chapter.edition ??= 0;
         if (chapter.status === 'voicing') chapter.status = 'ready';
         else if (chapter.status === 'queued') chapter.status = chapter.scenes.length ? 'ready' : 'idle';
-        else if (chapter.status === 'directing') Object.assign(chapter, { status: 'idle', scenes: [], voiced: 0 });
+        else if (chapter.status === 'directing') Object.assign(chapter, { status: 'idle', scenes: [], voiced: 0, hand: undefined });
       }
       library.books.set(book.id, book);
     }
@@ -202,8 +202,8 @@ export class Library {
       if (same === undefined) return;
       const scenes = (await this.scenes(book, same)).map((scene, i): Scene => ({ ...scene, chapter: n, id: `c${n + 1}s${i + 1}` }));
       await save(this.file(next, 'scenes', n), JSON.stringify(scenes));
-      const { status, voiced, notice, error } = book.chapters[same];
-      Object.assign(chapters[n], { status, voiced, scenes: scenes.map(scene => scene.id), ...(notice && { notice }), ...(error && { error }) });
+      const { status, voiced, notice, error, hand } = book.chapters[same];
+      Object.assign(chapters[n], { status, voiced, scenes: scenes.map(scene => scene.id), ...(notice && { notice }), ...(error && { error }), ...(hand && { hand }) });
     }));
     // Someone deleted it in the meantime.
     if (!this.books.has(book.id)) return rm(this.at(book), { recursive: true, force: true });
@@ -253,7 +253,18 @@ export class Library {
   }
 
   async scenes(book: BookInfo, chapter: number): Promise<Scene[]> {
-    return this.live.get(`${book.id}/${chapter}`) ?? (await read<Scene[]>(this.file(book, 'scenes', chapter), []));
+    const held = this.live.get(`${book.id}/${chapter}`), file = this.file(book, 'scenes', chapter);
+    if (held) return held;
+    // What has just been saved may still be on its way.
+    await this.writes.get(file);
+    return read<Scene[]>(file, []);
+  }
+
+  /** The chapters with a scene like that. */
+  async chaptersWith(book: BookInfo, like: (scene: Scene) => boolean): Promise<number[]> {
+    const found: number[] = [];
+    for (const n of book.chapters.keys()) if (book.chapters[n].scenes.length && (await this.scenes(book, n)).some(like)) found.push(n);
+    return found;
   }
 
   saveScenes(book: BookInfo, chapter: number, scenes: Scene[]): Promise<void> {

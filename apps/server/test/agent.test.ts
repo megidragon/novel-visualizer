@@ -81,6 +81,20 @@ test('an agent cannot spend what another AI costs', async () => {
   assert.equal((await come('/books/ninguno/task')).status, 404);
 });
 
+test('an agent does not throw away what someone has directed by hand, unless they agree', async () => {
+  const s = await house(), visit = s.visit(), book = await shelf(s, 'El faro'), come = agent(s, await tokenOf(s)), at = `/books/${book.id}`;
+  await visit('POST', `${at}/chapters/1/draft`, { how: 'blank' });
+  assert.deepEqual((await come(at)).json.chapters.map((c: { hand: boolean; scenes: number }) => [c.hand, c.scenes]), [[false, 0], [true, 1], [false, 0]]);
+  const refused = await come(`${at}/direct`, '{"chapters":[1,2],"again":true}');
+  assert.equal(refused.status, 409);
+  assert.match(refused.json.error, /a mano estos capítulos: 2\..*"hand": true/);
+  assert.deepEqual(s.library.get(book.id)?.chapters.map(c => c.status), ['idle', 'ready', 'idle'], 'not even the others');
+  assert.equal((await come(`${at}/direct`, '{"chapters":[2]}')).json.waiting, false, 'without «again» it stays as it is');
+  assert.equal((await come(`${at}/direct`, '{"chapters":[2],"again":true,"hand":true}')).json.waiting, true);
+  await visit('POST', `${at}/stop`);
+  assert.deepEqual([s.library.get(book.id)?.chapters[1].status, s.library.get(book.id)?.chapters[1].hand], ['ready', true], 'and it is still there if nothing comes of it');
+});
+
 test('each user has a token that can be seen again, changed and taken away, and only opens the door of the agents', async () => {
   const s = await house(), home = await tokenOf(s), PASSWORD = 'una frase de prueba', ana = {}, luis = {};
   assert.equal((await agent(s, home)('/books')).status, 200);

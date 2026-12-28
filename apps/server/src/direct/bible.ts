@@ -1,7 +1,6 @@
 /** Grows the visual bible of a book without ever changing how something already looks. */
 import {
-  CULTURE_STYLE, findCharacter, guessWorld, improviseCharacter, improvisePlace, parseParts, plain, rng, slugify, type Bible, type BookSurvey, type ChapterDirection, type CultureId, type Line,
-  type SpeciesId,
+  CULTURE_STYLE, findCharacter, improviseCharacter, improvisePlace, mainCulture, parseParts, plain, rng, slugify, type Bible, type BookSurvey, type ChapterDirection, type Line, type SpeciesId,
 } from '@nv/core';
 
 /** The species that wear clothes. */
@@ -11,19 +10,11 @@ export const emptyBible = (): Bible => ({
   logline: '', genre: '', era: '', arts: { now: 'watercolor', memory: 'pencil', dream: 'papercut', tale: 'shadow', why: '' }, characters: [], places: [], builds: [],
 });
 
-function unique(id: string, taken: { id: string }[]): string {
+export function unique(id: string, taken: readonly { id: string }[]): string {
   const base = id || 'x';
   let candidate = base;
   for (let n = 2; taken.some(t => t.id === candidate); n++) candidate = `${base}-${n}`;
   return candidate;
-}
-
-/** The culture most of the book happens in, for whatever has to be improvised. */
-export function mainCulture(bible: Bible, sample = ''): CultureId {
-  const votes = new Map<CultureId, number>();
-  for (const place of bible.places) votes.set(place.culture, (votes.get(place.culture) ?? 0) + 1);
-  const best = [...votes].sort((a, b) => b[1] - a[1])[0];
-  return best ? best[0] : guessWorld(sample).culture;
 }
 
 export function adopt(bible: Bible, news: Pick<ChapterDirection, 'newCharacters' | 'newPlaces' | 'newBuilds'>): void {
@@ -59,6 +50,13 @@ export function adopt(bible: Bible, news: Pick<ChapterDirection, 'newCharacters'
 export function fromSurvey(survey: BookSurvey): Bible {
   const bible: Bible = { ...emptyBible(), logline: survey.logline, genre: survey.genre, era: survey.era, arts: survey.arts };
   adopt(bible, { newCharacters: survey.characters, newPlaces: survey.places, newBuilds: survey.builds });
+  return bible;
+}
+
+/** What has been found about a book that someone began to direct in the meantime: what they use stays as it is. */
+export function enrich(bible: Bible, found: Bible): Bible {
+  adopt(bible, { newCharacters: found.characters, newPlaces: found.places, newBuilds: found.builds });
+  for (const key of ['logline', 'genre', 'era'] as const) bible[key] ||= found[key];
   return bible;
 }
 

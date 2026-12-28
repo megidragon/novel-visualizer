@@ -9,24 +9,25 @@ import { createApi } from '../src/api.ts';
 import { changeSettings } from '../src/config.ts';
 import { Keys } from '../src/keys.ts';
 import { Library } from '../src/library.ts';
-import { Producer } from '../src/producer.ts';
+import { Producer, type ProducerOptions } from '../src/producer.ts';
+import type { Recorder } from '../src/voices/index.ts';
 
-export const HOUSE = { voices: [], speaks: () => false, record: async () => null };
+export const HOUSE: Recorder = { voices: [], speaks: () => false, record: async () => null };
 
-export async function house({ folder, always = false }: { folder?: string; always?: boolean } = {}) {
-  let settle = async (): Promise<void> => undefined;
+export interface HouseOptions extends Partial<Pick<ProducerOptions, 'open' | 'patience' | 'recorder'>> { folder?: string; always?: boolean; settings?: Partial<Settings> }
+
+export async function house({ folder, always = false, recorder = HOUSE, open = async () => null, patience, settings }: HouseOptions = {}) {
   if (!folder) {
     const made = (folder = await mkdtemp(path.join(tmpdir(), 'nv-house-')));
     after(async () => {
-      await settle();
+      await library.settle();
       await rm(made, { recursive: true, force: true });
     });
   }
-  let now: Settings = { provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] };
+  let now: Settings = { provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [], ...settings };
   const library = await Library.open(folder), accounts = await Accounts.open(folder, always), keys = await Keys.open(folder);
-  settle = () => library.settle();
-  const producer = new Producer({ library, recorder: HOUSE, settings: () => now, open: async () => null });
-  const api = createApi({ library, producer, recorder: HOUSE, accounts, keys, settings: { get: () => now, set: async value => (now = changeSettings(value, now)) } });
+  const producer = new Producer({ library, recorder, settings: () => now, open, patience });
+  const api = createApi({ library, producer, recorder, accounts, keys, settings: { get: () => now, set: async value => (now = changeSettings(value, now)) } });
   /** Like a browser: with what it keeps, and saying where it comes from. */
   const visit = (jar: { cookie?: string } = {}, headers: Record<string, string> = {}, origin = 'http://localhost') => async (method: string, url: string, body?: unknown): Promise<{ status: number; said: any; cookie: string }> => {
     const text = body === undefined ? undefined : JSON.stringify(body);
@@ -35,5 +36,5 @@ export async function house({ folder, always = false }: { folder?: string; alway
     if (cookie) jar.cookie = /max-age=0/i.test(cookie) ? undefined : cookie.split(';')[0];
     return { status: response.status, cookie, said: response.headers.get('content-type')?.includes('json') ? await response.json() : null };
   };
-  return { folder, library, accounts, keys, api, visit, settings: () => now };
+  return { folder, library, producer, accounts, keys, api, visit, settings: () => now };
 }

@@ -1,9 +1,9 @@
 /** Reads a book with a model and turns its answers into scenes. */
 import {
-  BookSurvey, ChapterDirection, guessNames, improviseDirection, improviseSurvey, rng, toScenes, type Act, type Bible, type Line, type Scene, type Shape, type Usage,
+  BookSurvey, ChapterDirection, guessNames, improviseDirection, improviseSurvey, mainCulture, rng, toScenes, type Act, type Bible, type Line, type Scene, type Shape, type Usage,
 } from '@nv/core';
 import { ModelError, type Model } from '../ai/index.ts';
-import { adopt, fillGaps, fromSurvey, mainCulture } from './bible.ts';
+import { adopt, fillGaps, fromSurvey } from './bible.ts';
 import { chapterPrompt, chapterSystem, surveyPrompt, surveySystem, type BookCard } from './prompts.ts';
 
 export interface Watcher {

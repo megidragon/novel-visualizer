@@ -1,6 +1,7 @@
 /** The HTTP interface: everything the web app can ask for. */
 import {
-  ArtPlan, CharacterDesign, isPending, LocationDesign, PROVIDERS, type AppState, type BookInfo, type ChapterContent, type CustomId, type LibraryEvent, type ProviderId, type SessionInfo, type Settings,
+  ArtPlan, BuildDesign, CharacterDesign, ids, isPending, LocationDesign, parseParts, PROPS, PROVIDERS, slugify, STRUCTURES, tidy, type AppState, type Bible, type BookInfo, type ChapterContent, type CustomId, type LibraryEvent, type ProviderId,
+  type Scene, type SessionInfo, type Settings,
 } from '@nv/core';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
@@ -10,11 +11,12 @@ import { DAYS, Refused, type Accounts } from './accounts.ts';
 import { acceptsKey, bestProvider, ModelError, surveyProviders, withoutPrograms } from './ai/index.ts';
 import { addCustom, changeSettings, HOST, keyName, keyOf, PUBLIC_HOST } from './config.ts';
 import { openDemo } from './demo/index.ts';
+import { unique } from './direct/bible.ts';
 import { sendFile } from './files.ts';
 import { cleanKey, type Keys } from './keys.ts';
 import type { Library } from './library.ts';
 import { manual } from './manual.ts';
-import type { Producer } from './producer.ts';
+import type { Producer, Refusal } from './producer.ts';
 import { readBook, UnreadableBook } from './readers/index.ts';
 import type { Recorder } from './voices/index.ts';
 
@@ -50,6 +52,17 @@ const LARGEST_BOOK = 120 * 1024 * 1024;
 const LARGEST_COVER = 6 * 1024 * 1024;
 const LARGEST_ANSWER = 2 * 1024 * 1024;
 const BUSY = 'Hay trabajo en marcha en este libro. Espera a que termine o páralo antes de cambiar el índice.';
+const REFUSALS: Record<Refusal, string> = {
+  busy: 'Este capítulo se está dirigiendo. Espera a que termine, o páralo, para cambiarlo a mano.',
+  changed: 'Este capítulo ha cambiado en otra ventana desde que lo abriste.',
+};
+
+/** What a book is made of: each kind has its shelf in the bible. */
+const SHELVES = { characters: CharacterDesign, places: LocationDesign, builds: BuildDesign };
+type Shelf = keyof typeof SHELVES;
+/** The camera calls people and things by the same names, so they cannot be shared. */
+const THINGS = [...ids(PROPS), ...ids(STRUCTURES)].map(id => ({ id }));
+const several = (items: readonly (string | number)[]): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items.at(-1)}` : `${items[0]}`);
 /** Kept by the browser of the reader, and by nobody on the way. */
 const FOREVER = 'private, max-age=31536000, immutable';
 /** The names this computer has for itself, as a browser writes them. */
@@ -151,15 +164,19 @@ export function createApi({ library, producer, recorder, settings, accounts, key
   api.get('/agent/books', c => c.json(library.list().flatMap(({ id }) => library.get(id) ?? []).filter(book => book.format !== 'demo').map(sheet)));
   api.get('/agent/books/:id', c => {
     const book = bookOf(c);
-    return book ? c.json({ ...sheet(book), chapters: book.chapters.map(({ title, status, words, scenes }, i) => ({ number: i + 1, title, status, words, scenes: scenes.length })) }) : noBook(c);
+    return book ? c.json({ ...sheet(book), chapters: book.chapters.map(({ title, status, words, scenes, hand = false }, i) => ({ number: i + 1, title, status, words, scenes: scenes.length, hand })) }) : noBook(c);
   });
   api.post('/agent/books/:id/direct', async c => {
     const book = bookOf(c);
     if (!book) return noBook(c);
     if (!isAgent(book)) return elsewhere(c);
-    const { count, chapters, again } = await body(c);
-    if (Array.isArray(chapters) && chapters.length && chapters.every(n => Number.isInteger(n) && book.chapters[n - 1])) for (const n of chapters as number[]) producer.direct(book, n - 1, again === true);
-    else if (chapters === undefined && Number.isInteger(count) && (count as number) > 0) producer.directNext(book, count as number);
+    const { count, chapters, again, hand } = await body(c);
+    if (Array.isArray(chapters) && chapters.length && chapters.every(n => Number.isInteger(n) && book.chapters[n - 1])) {
+      // Someone's own work is not for an agent to throw away without asking.
+      const own = again === true && hand !== true ? (chapters as number[]).filter(n => book.chapters[n - 1].hand) : [];
+      if (own.length) return c.json({ error: `Alguien ha dirigido a mano estos capítulos: ${own.join(', ')}. Dirigirlos de nuevo borra ese trabajo. Pregunta a la persona y, si está de acuerdo, repite la petición con "hand": true.` }, 409);
+      for (const n of chapters as number[]) producer.direct(book, n - 1, again === true);
+    } else if (chapters === undefined && Number.isInteger(count) && (count as number) > 0) producer.directNext(book, count as number);
     else return c.json({ error: 'Hace falta {"count": 3} o {"chapters": [1, 2]}, con números de capítulos que existan.' }, 400);
     return c.json(sheet(book), 202);
   });
@@ -390,25 +407,51 @@ export function createApi({ library, producer, recorder, settings, accounts, key
     return (file && (await sendFile(file, c.req.raw, FOREVER))) || c.notFound();
   });
 
-  /** Designs can be retouched by hand; every scene picks up the change because scenes only store who and where. */
-  api.patch('/books/:id/characters/:who', async c => {
-    const book = bookOf(c);
-    const at = book?.bible?.characters.findIndex(x => x.id === c.req.param('who')) ?? -1;
-    if (!book?.bible || at === -1) return c.notFound();
-    const old = book.bible.characters[at];
-    book.bible.characters[at] = { ...CharacterDesign.parse({ ...old, ...(await body(c)) }), id: old.id };
+  /** People, places and objects can be retouched by hand; every scene picks up the change because scenes only store who and where. */
+  const designOf = (kind: Shelf, value: unknown): { id: string; name: string } | string => {
+    const design = SHELVES[kind].parse(value);
+    if (!design.name) return 'Ponle un nombre.';
+    return kind === 'builds' && !parseParts((design as BuildDesign).parts).length ? 'Ese objeto no tiene ninguna pieza que se pueda dibujar.' : design;
+  };
+  const shelfOf = (c: Context): Shelf => c.req.param('kind') as Shelf;
+
+  api.post('/books/:id/:kind{characters|places|builds}', async c => {
+    const book = bookOf(c), kind = shelfOf(c);
+    if (!book) return c.notFound();
+    const design = designOf(kind, await body(c));
+    if (typeof design === 'string') return c.json({ error: design }, 400);
+    const bible = await producer.bible(book), shelf: { id: string }[] = bible[kind], made = { ...design, id: unique(slugify(design.name), kind === 'places' ? shelf : [...bible.characters, ...bible.builds, ...THINGS]) };
+    shelf.push(made);
     library.touch(book);
-    return c.json(book.bible.characters[at]);
+    return c.json(made, 201);
   });
 
-  api.patch('/books/:id/places/:where', async c => {
-    const book = bookOf(c);
-    const at = book?.bible?.places.findIndex(x => x.id === c.req.param('where')) ?? -1;
-    if (!book?.bible || at === -1) return c.notFound();
-    const old = book.bible.places[at];
-    book.bible.places[at] = { ...LocationDesign.parse({ ...old, ...(await body(c)) }), id: old.id };
+  api.patch('/books/:id/:kind{characters|places|builds}/:what', async c => {
+    const book = bookOf(c), kind = shelfOf(c), shelf: { id: string; name: string }[] = book?.bible?.[kind] ?? [], at = shelf.findIndex(x => x.id === c.req.param('what'));
+    if (!book || at === -1) return c.notFound();
+    const old = shelf[at], design = designOf(kind, { ...old, ...(await body(c)) });
+    if (typeof design === 'string') return c.json({ error: design }, 400);
+    shelf[at] = { ...design, id: old.id };
     library.touch(book);
-    return c.json(book.bible.places[at]);
+    return c.json(shelf[at]);
+  });
+
+  /** Only what nobody needs: a scene with someone who does not exist would have a hole in it. */
+  api.delete('/books/:id/:kind{characters|places|builds}/:what', async c => {
+    const book = bookOf(c), kind = shelfOf(c), id = c.req.param('what'), found = (book?.bible?.[kind] ?? []).find(x => x.id === id);
+    if (!book?.bible || !found) return c.notFound();
+    const needs: Record<Shelf, (scene: Scene) => boolean> = {
+      characters: ({ cast, beats }) => cast.some(x => x.who === id) || beats.some(b => b.who === id),
+      places: ({ place }) => place === id,
+      builds: ({ props, beats }) => props.some(p => p.item === id) || beats.some(b => b.on === id || b.fx?.on === id),
+    };
+    const chapters = await library.chaptersWith(book, needs[kind]), homes = kind === 'builds' ? book.bible.places.filter(p => [...p.props, ...p.structures].includes(id)).map(p => `«${p.name}»`) : [];
+    if (chapters.length) return c.json({ error: `«${found.name}» sale en ${chapters.length > 1 ? 'los capítulos' : 'el capítulo'} ${several(chapters.map(n => n + 1))}. Quítalo de sus escenas antes de borrarlo.` }, 409);
+    if (homes.length) return c.json({ error: `«${found.name}» forma parte de ${several(homes)}. Quítalo de ahí antes de borrarlo.` }, 409);
+    const { bible } = book;
+    Object.assign(bible, { [kind]: bible[kind].filter(x => x !== found) } satisfies Partial<Record<Shelf, Bible[Shelf][number][]>>);
+    library.touch(book);
+    return c.body(null, 204);
   });
 
   api.get('/books/:id/chapters/:n', async c => {
@@ -416,7 +459,29 @@ export function createApi({ library, producer, recorder, settings, accounts, key
     const n = book ? chapterOf(c, book) : null;
     if (!book || n === null) return c.notFound();
     const [lines, scenes] = await Promise.all([library.lines(book, n), library.scenes(book, n)]);
-    return c.json({ lines, scenes } satisfies ChapterContent);
+    return c.json({ lines, scenes, edition: book.chapters[n].edition } satisfies ChapterContent);
+  });
+
+  /** What someone has directed by hand. `base` tells what they started from: without it, whatever there is gets replaced. */
+  api.put('/books/:id/chapters/:n/scenes', async c => {
+    const book = bookOf(c);
+    const n = book ? chapterOf(c, book) : null;
+    if (!book || n === null) return c.notFound();
+    const { scenes: sent, base } = await body(c), lines = await library.lines(book, n), scenes = book.bible && tidy(sent, { chapter: n, lines, bible: book.bible });
+    if (!scenes) return c.json({ error: 'Esas escenas no son las del texto de este capítulo.' }, 400);
+    const saved = await producer.write(book, n, scenes, typeof base === 'string' ? base : null);
+    return typeof saved === 'string' ? c.json({ error: REFUSALS[saved], refused: saved }, 409) : c.json({ lines, scenes: saved, edition: book.chapters[n].edition } satisfies ChapterContent);
+  });
+
+  /** Something to start from when nobody wants an AI: a draft of the whole chapter, or a single scene with all its text. */
+  api.post('/books/:id/chapters/:n/draft', async c => {
+    const book = bookOf(c);
+    const n = book ? chapterOf(c, book) : null;
+    if (!book || n === null) return c.notFound();
+    const { how, again } = await body(c);
+    if (book.chapters[n].scenes.length && again !== true) return c.json({ error: 'Este capítulo ya tiene escenas.' }, 409);
+    const scenes = await producer.draft(book, n, how === 'blank' ? 'blank' : 'auto');
+    return typeof scenes === 'string' ? c.json({ error: REFUSALS[scenes], refused: scenes }, 409) : c.json({ lines: await library.lines(book, n), scenes, edition: book.chapters[n].edition } satisfies ChapterContent, 201);
   });
 
   api.post('/books/:id/chapters/:n/direct', async c => {

@@ -6,9 +6,10 @@
  * voices of scenes as soon as their direction is final. A book directed by the
  * agent of a reader has a line of its own, because it may take hours to come.
  */
-import { isPending, type BookInfo, type ChapterInfo, type Scene, type Settings, type Usage } from '@nv/core';
+import { blank, fingerprint, isPending, loosen, spoken, type Bible, type BookInfo, type ChapterInfo, type Scene, type Settings, type Usage } from '@nv/core';
 import { Agents, ModelError, openModel, type Model } from './ai/index.ts';
 import { findContents } from './direct/contents.ts';
+import { enrich } from './direct/bible.ts';
 import { directChapter, surveyBook } from './direct/director.ts';
 import type { Library } from './library.ts';
 import type { Recorder } from './voices/index.ts';
@@ -39,7 +40,14 @@ export interface ProducerOptions {
   /** Tests bring their own model. */
   open?: (settings: Settings) => Promise<Model | null>;
   agents?: Agents;
+  /** How long nobody has to touch a chapter directed by hand before its voices are recorded, in milliseconds. */
+  patience?: number;
 }
+
+/** Why something directed by hand cannot be kept: someone is working on the chapter, or it is no longer what it was when they started. */
+export type Refusal = 'busy' | 'changed';
+
+const cardOf = ({ title, author, language }: BookInfo): Pick<BookInfo, 'title' | 'author' | 'language'> => ({ title, author, language });
 
 export class Producer {
   readonly agents: Agents;
@@ -55,14 +63,18 @@ export class Producer {
   private readonly indexing = new Map<BookInfo, AbortController>();
   /** The lines of work that are taken, and the books in them. */
   private readonly lines = new Map<string, BookInfo>();
+  /** Chapters whose voices will be recorded when nobody touches them for a while. */
+  private readonly later = new Map<ChapterInfo, NodeJS.Timeout>();
+  private readonly patience: number;
   private recording = false;
 
-  constructor({ library, recorder, settings, open = openModel, agents = new Agents() }: ProducerOptions) {
+  constructor({ library, recorder, settings, open = openModel, agents = new Agents(), patience = 20_000 }: ProducerOptions) {
     this.agents = agents;
     this.library = library;
     this.recorder = recorder;
     this.settings = settings;
     this.open = open;
+    this.patience = patience;
   }
 
   get busy(): boolean {
@@ -119,8 +131,7 @@ export class Producer {
     try {
       const model = await this.modelOf(book);
       if (!model) throw new ModelError('setup', 'Hace falta una IA para buscar los capítulos.');
-      const card = { title: book.title, author: book.author, language: book.language };
-      const { parts, left } = await findContents(card, await library.source(book), book.chapters.map(c => c.title), model, { signal, onProgress, onUsage: usage => this.spend(book, usage) });
+      const { parts, left } = await findContents(cardOf(book), await library.source(book), book.chapters.map(c => c.title), model, { signal, onProgress, onUsage: usage => this.spend(book, usage) });
       signal.throwIfAborted();
       await library.reindex(book, parts, { from: 'ai', by: model.label, left });
     } catch (error) {
@@ -146,6 +157,7 @@ export class Producer {
     for (const job of this.active) if (job.book === book && job.chapter === chapter) return null;
     const job: Job = { book, chapter, info, abort: new AbortController(), pending: 0, replaced: false, before: { status: info.status, ...(info.error && { error: info.error }), ...(info.notice && { notice: info.notice }) } };
     this.active.add(job);
+    this.forget(info);
     delete info.error;
     delete info.notice;
     delete info.progress;
@@ -178,6 +190,87 @@ export class Producer {
     for (const n of pending.slice(0, count)) this.direct(book, n, true);
   }
 
+  /** The people and places of a book, looked for without any AI when nobody has done it yet. */
+  async bible(book: BookInfo): Promise<Bible> {
+    if (!book.bible) {
+      const chapters = await Promise.all(book.chapters.map((_, i) => this.library.lines(book, i))), found = await surveyBook(cardOf(book), book.chapters.map(c => c.title), chapters, null);
+      book.bible ??= found;
+      this.library.touch(book);
+    }
+    return book.bible;
+  }
+
+  /** A chapter to be directed by hand: with a first draft that nobody has to like, or from nothing. It replaces what there was. */
+  async draft(book: BookInfo, chapter: number, how: 'auto' | 'blank'): Promise<Scene[] | Refusal> {
+    const { library } = this, job = this.start(book, chapter);
+    if (!job) return 'busy';
+    try {
+      const bible = await this.bible(book), lines = await library.lines(book, chapter), old = await library.scenes(book, chapter), before = chapter > 0 ? await library.scenes(book, chapter - 1) : [], previous = before.at(-1) ?? null;
+      const place = previous?.place || bible.places[0]?.id || '', { title } = job.info;
+      const made = how === 'auto'
+        ? await directChapter({ book: cardOf(book), chapter, title, lines, bible, previous, model: null })
+        : [blank(lines, { chapter, title: bible.places.find(p => p.id === place)?.name ?? title, place, ...(previous && { time: previous.time, mood: previous.mood }) })];
+      const scenes = loosen(made.filter(scene => scene.beats.length), bible);
+      if (!scenes.length) throw new Error('No encontré nada que dirigir en este capítulo.');
+      await this.keep(job, scenes, old);
+      this.voiceLater(book, chapter, false);
+      return scenes;
+    } catch (error) {
+      this.giveBack(job);
+      throw error;
+    }
+  }
+
+  /**
+   * Keeps what someone has directed by hand, with the voices that are still good. `base` is the fingerprint of what they
+   * started from; null does not care about what there is.
+   */
+  async write(book: BookInfo, chapter: number, scenes: Scene[], base: string | null): Promise<Scene[] | Refusal> {
+    const { library } = this, info = book.chapters[chapter], recording = info.status === 'voicing';
+    // While voices are being recorded the scenes are in memory.
+    const old = await library.scenes(book, chapter), was = fingerprint(old);
+    if (base !== null && base !== was) return 'changed';
+    if (was === fingerprint(scenes)) return old;
+    if (recording) this.cancel(book, chapter);
+    const job = this.start(book, chapter);
+    if (!job) return 'busy';
+    await this.keep(job, scenes, old);
+    this.voiceLater(book, chapter, recording);
+    return scenes;
+  }
+
+  private async keep(job: Job, scenes: Scene[], old: readonly Scene[]): Promise<void> {
+    const { book, chapter, info } = job, { library } = this, voices = new Map(old.flatMap(scene => (scene.audio ? [[spoken(scene), scene.audio] as const] : [])));
+    for (const scene of scenes) {
+      const said = spoken(scene), audio = voices.get(said);
+      if (audio) scene.audio = audio;
+      else delete scene.audio;
+      voices.delete(said);
+    }
+    info.hand = true;
+    this.end(job, 'ready');
+    await library.saveScenes(book, chapter, scenes);
+    await library.dropAudio(book, [...voices.values()].map(audio => audio.file));
+  }
+
+  /** Every change would throw away what is being recorded, so it waits until they stop. `asked`: they were already being recorded. */
+  private voiceLater(book: BookInfo, chapter: number, asked: boolean): void {
+    const info = book.chapters[chapter];
+    if (!(asked || this.settings().voices) || !this.recorder.speaks(book.language)) return;
+    this.forget(info);
+    const timer = setTimeout(() => {
+      this.later.delete(info);
+      if (book.chapters[chapter] === info) void this.voice(book, chapter);
+    }, this.patience);
+    timer.unref();
+    this.later.set(info, timer);
+  }
+
+  private forget(info: ChapterInfo): void {
+    clearTimeout(this.later.get(info));
+    this.later.delete(info);
+  }
+
   /** Records the scenes that have no voice, or all of them. */
   async voice(book: BookInfo, chapter: number, again = false): Promise<void> {
     if (!book.chapters[chapter]?.scenes.length || !this.recorder.speaks(book.language)) return;
@@ -199,6 +292,7 @@ export class Producer {
 
   cancel(book: BookInfo, chapter?: number): void {
     if (chapter === undefined) this.indexing.get(book)?.abort();
+    for (const [n, info] of book.chapters.entries()) if (chapter === undefined || n === chapter) this.forget(info);
     for (const job of [...this.active]) {
       if (job.book !== book || (chapter !== undefined && job.chapter !== chapter)) continue;
       job.abort.abort();
@@ -275,8 +369,7 @@ export class Producer {
     const { library } = this;
     const { book, chapter, info } = job;
     const { signal } = job.abort;
-    const settings = this.directorOf(book);
-    const card = { title: book.title, author: book.author, language: book.language };
+    const settings = this.directorOf(book), card = cardOf(book);
     const watcher = {
       signal,
       onUsage: (usage: Usage): void => this.spend(book, usage),
@@ -298,9 +391,10 @@ export class Producer {
       book.surveying = true;
       library.touch(book);
       const chapters = await Promise.all(book.chapters.map((_, i) => library.lines(book, i)));
-      const bible = await surveyBook(card, book.chapters.map(c => c.title), chapters, model, watcher);
+      const found = await surveyBook(card, book.chapters.map(c => c.title), chapters, model, watcher), begun = (book as BookInfo).bible;
       signal.throwIfAborted();
-      book.bible = bible;
+      // It can take long, and someone may have begun another chapter by hand meanwhile.
+      book.bible = begun ? enrich(begun, found) : found;
       book.surveying = false;
       watcher.onProgress(0);
     }
@@ -322,6 +416,7 @@ export class Producer {
         if (signal.aborted) return;
         if (!job.replaced) void library.dropAudio(book, old);
         job.replaced = true;
+        delete info.hand;
         live.splice(0, live.length, ...scenes);
         library.hold(book, chapter, live);
         void library.saveScenes(book, chapter, live);
