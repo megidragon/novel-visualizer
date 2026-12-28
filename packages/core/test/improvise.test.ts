@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { guessNames, guessWorld, improviseCharacter, improviseDirection, improviseSurvey, needsOf, rng, randomCharacter, toLines, toScenes, type Bible, type ChapterDirection, type CharacterDesign, type LocationDesign } from '../src/index.ts';
+import { guessNames, guessPlaces, guessWorld, improviseCharacter, improviseDirection, improviseSurvey, needsOf, rng, randomCharacter, toLines, toScenes, type Bible, type ChapterDirection, type CharacterDesign, type LocationDesign } from '../src/index.ts';
 
 const TALLER = [
   'Aquella noche de invierno, la nieve caía despacio sobre los tejados de Valdehierro. En el taller de don Eusebio, el relojero más viejo de la ciudad, ardía un fuego pequeño y cien relojes marcaban cien horas distintas.',
@@ -54,6 +54,14 @@ test('places, hours and weather come from the words', () => {
   assert.ok(!at('meadow').inside && at('meadow').structures.includes('stairway'), 'the stairway of the text stands there');
   assert.ok(first.props.some(p => p.item === 'clock') && first.props.some(p => p.item === 'fireplace'));
   assert.ok(first.cues.some(c => c.fx === 'light-rays'), 'a blue light fills the workshop');
+});
+
+test('the places a text talks about can be offered one by one', () => {
+  const text = 'Entraron en la taberna. Olía a vino. Después subieron al desván, y Ana habló de la biblioteca de su padre.', all = guessPlaces(text, 'rustic');
+  assert.deepEqual([all[0].room, all.map(p => p.room).sort()], [all[0].room, ['attic', 'library', 'tavern']]);
+  assert.notEqual(all[0].room, 'library', 'where they are comes before what they talk about');
+  assert.deepEqual(guessPlaces(text, 'rustic', true, [{ id: 'otra', name: 'La Taberna' }]).map(p => p.room), ['attic', 'library']);
+  assert.deepEqual(guessPlaces('No dijo nada.', 'rustic'), []);
 });
 
 test('everyone says their own lines', () => {
@@ -121,6 +129,26 @@ test('ambiguous words are not taken literally', () => {
   assert.deepEqual(guessNames(toLines(['En Madrid llovía. Viajó a Madrid el lunes. Volvió de Madrid en Enero.', '—Buenos días —dijo Bruno.'])), ['Bruno']);
 });
 
+test('whoever speaks is somebody, even if they have no name and it is only once', () => {
+  const market = [
+    'Amina subió la última escalera del mercado con un saco al hombro.',
+    '—¡Lámparas que nunca se apagan! —gritaba un vendedor de barba blanca.',
+    '—¿Y si no quiero que duren tanto? —preguntó Amina.',
+    '—Entonces no vienes a comprar —dijo el vendedor, y se echó a reír.',
+    'El viejo Harún dejó de reír.',
+    '—No la vendas —le dijo su abuela.',
+  ];
+  const { people, direction } = read(market), seller = who(people, 'el-vendedor');
+  assert.deepEqual([seller.age, seller.figure, seller.beard, seller.hairColor], ['elder', 'masculine', 'full', '#e6e2d8']);
+  assert.deepEqual([who(people, 'la-abuela').figure, who(people, 'la-abuela').age, who(people, 'harun').age], ['feminine', 'elder', 'elder']);
+  assert.deepEqual(Object.values(voices(direction)), ['el-vendedor', 'amina', 'el-vendedor', 'la-abuela'], 'what the seller says is not for Amina');
+  const { people: few } = read(['Bruno abrió la puerta.', '—¿Quién es? —preguntó Bruno.', '—Yo —dijo una voz.', '—¿Quién? —repitió la pregunta Bruno.', '—Nadie —susurró el otro.', '—Vete —dijo el viejo con desgana.']);
+  assert.deepEqual(few.map(c => c.name), ['Bruno', 'El viejo'], 'a voice, a question and the other one are nobody');
+  const { people: english } = read(['Tom opened the door.', '“Who is it?” asked Tom.', '“Lamps for sale,” said an old merchant.', '“Go away,” his grandmother said.'], '', false);
+  assert.deepEqual(english.map(c => c.name).sort(), ['The grandmother', 'The merchant', 'Tom']);
+  assert.equal(who(english, 'the-grandmother').figure, 'feminine');
+});
+
 test('the same name always looks the same, and no two books share everything', () => {
   assert.deepEqual(improviseCharacter('Bruno', 'nordic'), improviseCharacter('Bruno', 'nordic'));
   const looks = new Set(['Ana', 'Bruno', 'Carla', 'Darío', 'Elsa', 'Fermín'].map(n => { const c = improviseCharacter(n, 'rustic'); return `${c.hair} ${c.outfit} ${c.headwear} ${c.colors[0]}`; }));
@@ -128,6 +156,10 @@ test('the same name always looks the same, and no two books share everything', (
   const arts = new Set(['La aldea', 'El molino', 'Trigo', 'Tierra', 'Los surcos', 'Barro', 'La siega'].map(title => guessWorld('La granja estaba en la aldea, junto al molino.', title).art));
   assert.ok(arts.size > 1, 'books of a kind are not all drawn alike');
   assert.ok(randomCharacter(rng('x'), 'modern').outfit);
+  for (let i = 0; i < 20; i++) {
+    const { figure, age } = randomCharacter(rng(`${i}`), 'medieval', { figure: 'feminine', age: 'elder' });
+    assert.deepEqual([figure, age], ['feminine', 'elder'], 'another look, but the same person');
+  }
 });
 
 test('a scene needs its people, its place and the things made for it, and nothing else of the book', () => {

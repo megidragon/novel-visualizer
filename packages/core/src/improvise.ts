@@ -10,9 +10,10 @@ import type { ArtId, CultureId, EmotionId, FloraId, HeldId, MarkId, PoseId, Room
 import {
   every, first, FEELING_CLUES, FLEETING, FX_CLUES, HELD_CLUES, hits, MOOD_CLUES, most, passage, POSE_CLUES, REGISTER_CLUES, spotted, STRUCTURE_CLUES, thingsIn, TIME_CLUES, WEATHER_CLUES, word, WORLD_CLUES, type Clues, type Passage,
 } from './clues.ts';
+import { takeTurns } from './direct.ts';
 import { callings, CULTURE_STYLE, guessPeople, inFirstPerson, isNarrator, kindOf, saysTheirName, sentences } from './people.ts';
 import { rng, type Rng } from './random.ts';
-import { LocationDesign, SceneDirection, type BookSurvey, type ChapterDirection, type CharacterDesign, type Line } from './schema.ts';
+import { LocationDesign, SceneDirection, type Bible, type BookSurvey, type ChapterDirection, type CharacterDesign, type Line, type Scene } from './schema.ts';
 import { plain } from './tolerant.ts';
 
 /* ------------------------------------------------------------------ */
@@ -161,6 +162,12 @@ export function improvisePlace(text: string, culture: CultureId, spanish = true)
   return build(best, said, culture, spanish);
 }
 
+/** The places that a text talks about and the book does not have yet, the likeliest first. */
+export function guessPlaces(text: string, culture: CultureId, spanish = true, known: readonly Pick<LocationDesign, 'id' | 'name'>[] = [], most = 4): LocationDesign[] {
+  const said = passage(text), names = new Set(known.map(p => plain(p.name))), there = (clue: Clue): boolean => known.some(p => p.id === clue.id) || clue.name.some(n => names.has(plain(n)));
+  return CLUES.map(clue => ({ clue, score: there(clue) ? 0 : weigh(clue, said) })).filter(c => c.score > 0).sort((a, b) => b.score - a.score).slice(0, most).map(({ clue }) => build(clue, said, culture, spanish));
+}
+
 /* ------------------------------------------------------------------ */
 /* The book                                                            */
 /* ------------------------------------------------------------------ */
@@ -173,6 +180,14 @@ export function guessWorld(text: string, seed = ''): { culture: CultureId; art: 
     if (score > top) [top, culture, arts] = [score, where, looks];
   }
   return { culture, art: seed ? rng(seed).pick(arts) : arts[0] };
+}
+
+/** The culture most of the book happens in, for whatever has to be improvised. */
+export function mainCulture(bible: Pick<Bible, 'places'>, sample = ''): CultureId {
+  const votes = new Map<CultureId, number>();
+  for (const place of bible.places) votes.set(place.culture, (votes.get(place.culture) ?? 0) + 1);
+  const best = [...votes].sort((a, b) => b[1] - a[1])[0];
+  return best ? best[0] : guessWorld(sample).culture;
 }
 
 export function improviseSurvey(sample: readonly Line[], title: string, spanish = true): BookSurvey {
@@ -229,6 +244,43 @@ const person = (design: CharacterDesign): Person => {
   return { design, named: names ? new RegExp(`\\b(?:${names})\\b`, 'g') : null, kind: kind ? new RegExp(`\\b${kind}\\b`, 'g') : null };
 };
 
+type Doers = (flat: string) => { p: Person; at: number }[];
+/** Who does things in a sentence, and where it says so. Whoever is only called by what they are («el viejo») has to be the only one. */
+function doersAmong(present: readonly Person[]): Doers {
+  const unlike = present.filter(p => p.kind && present.filter(q => q.kind?.source === p.kind!.source).length === 1), known = [...present.map(p => [p, p.named] as const), ...unlike.map(p => [p, p.kind] as const)];
+  return flat => known.flatMap(([p, words]) => (words ? [...flat.matchAll(words)].filter(m => !/^(?:al|del) /.test(m[0]) && !OBJECT.test(flat.slice(0, m.index))).map(m => ({ p, at: m.index })) : [])).sort((x, y) => x.at - y.at);
+}
+
+/** Who speaks at each line: the narrator says so in the same paragraph, or announced it, or they give their name. */
+function speakersIn(own: readonly Line[], said: readonly Passage[], present: readonly Person[], doers: Doers): Map<number, Person> {
+  const speaking = new Map<number, Person>();
+  for (let i = 0, next = 0; i < own.length; i = next) {
+    next = i + 1;
+    while (next < own.length && own[next].same) next++;
+    const paragraph = Array.from({ length: next - i }, (_, k) => i + k), talk = paragraph.filter(k => own[k].kind === 'd' || own[k].kind === 't');
+    if (!talk.length) continue;
+    const narrated = paragraph.filter(k => own[k].kind === 'n'), before = i > 0 && own[i - 1].kind === 'n' && /:$/.test(own[i - 1].text) ? [i - 1] : [];
+    const speaker = present.find(p => talk.some(k => own[k].kind === 'd' && saysTheirName(p.design, said[k].flat))) ?? [...narrated.filter(k => k > talk[0]), ...narrated.filter(k => k < talk[0]), ...before].map(k => doers(said[k].flat)[0]?.p).find(Boolean);
+    if (speaker) for (const k of talk) speaking.set(k, speaker);
+  }
+  return speaking;
+}
+
+/**
+ * Who would say each dialogue of a scene that has no name: whoever the text says, and the rest by turns.
+ * By their position in the scene.
+ */
+export function guessSpeakers({ beats, cast }: Pick<Scene, 'beats' | 'cast'>, lines: readonly Line[], bible: Bible): Map<number, string> {
+  const nameless = (at: number): boolean => beats[at].kind === 'd' && !beats[at].who;
+  if (!beats.some((_, at) => nameless(at))) return new Map();
+  const from = Math.floor(beats[0].line), own = lines.slice(from, Math.floor(beats[beats.length - 1].line) + 1), said = own.map(l => passage(l.text)), here = new Set(cast.map(c => c.who));
+  const people = bible.characters.map(person).filter(p => here.has(p.design.id) || (p.named && said.some(({ flat }) => flat.search(p.named!) >= 0))), told = speakersIn(own, said, people, doersAmong(people));
+  const known = beats.map((b, at) => (nameless(at) ? { ...b, who: told.get(Math.floor(b.line) - from)?.design.id } : b));
+  for (const { who } of known) if (who && bible.characters.some(c => c.id === who)) here.add(who);
+  const turns = takeTurns({ beats: known, cast: [...here].map(who => ({ who, at: 'offstage', pose: 'stand', feel: 'neutral', held: undefined })) }, lines, bible);
+  return new Map(beats.flatMap((_, at) => { const who = nameless(at) ? (known[at].who ?? turns.get(at)) : undefined; return who ? [[at, who] as const] : []; }));
+}
+
 /** Directs a stretch of text by keywords alone. */
 export function improviseDirection(
   lines: readonly Line[], start: number, end: number, known: { characters: CharacterDesign[]; places: LocationDesign[] }, culture: CultureId, spanish = true,
@@ -255,23 +307,10 @@ export function improviseDirection(
       const seen = known > 0 ? said.slice(0, known).findIndex(({ flat }) => stranger.test(flat)) : -1;
       if (seen >= 0) arrives.set(p, Math.min(seen, arrives.get(p)!));
     }
-    const present = [...arrives.keys()].sort((x, y) => arrives.get(x)! - arrives.get(y)!).slice(0, 5), unlike = present.filter(p => p.kind && present.filter(q => q.kind?.source === p.kind!.source).length === 1);
-
-    /** Who does things in a sentence, and where it says so. */
-    const doers = (flat: string): { p: Person; at: number }[] => [...present.map(p => [p, p.named] as const), ...unlike.map(p => [p, p.kind] as const)]
-      .flatMap(([p, words]) => (words ? [...flat.matchAll(words)].filter(m => !/^(?:al|del) /.test(m[0]) && !OBJECT.test(flat.slice(0, m.index))).map(m => ({ p, at: m.index })) : [])).sort((x, y) => x.at - y.at);
-
-    // Who speaks: the narrator says so in the same paragraph, or announced it, or they give their name.
-    const voices: SceneDirection['voices'] = [], cues: Cue[] = [], speaking = new Map<number, Person>();
-    for (let i = 0, next = 0; i < own.length; i = next) {
-      next = i + 1;
-      while (next < own.length && own[next].same) next++;
-      const paragraph = Array.from({ length: next - i }, (_, k) => i + k), talk = paragraph.filter(k => own[k].kind === 'd' || own[k].kind === 't');
-      if (!talk.length) continue;
-      const narrated = paragraph.filter(k => own[k].kind === 'n'), before = i > 0 && own[i - 1].kind === 'n' && /:$/.test(own[i - 1].text) ? [i - 1] : [];
-      const speaker = present.find(p => talk.some(k => own[k].kind === 'd' && saysTheirName(p.design, said[k].flat))) ?? [...narrated.filter(k => k > talk[0]), ...narrated.filter(k => k < talk[0]), ...before].map(k => doers(said[k].flat)[0]?.p).find(Boolean);
-      if (speaker) for (const k of talk) { speaking.set(k, speaker); voices.push({ line: a + k, who: speaker.design.id }); }
-    }
+    const present = [...arrives.keys()].sort((x, y) => arrives.get(x)! - arrives.get(y)!).slice(0, 5), doers = doersAmong(present), speaking = speakersIn(own, said, present, doers);
+    const voices = [...speaking].map(([k, p]) => ({ line: a + k, who: p.design.id })), cues: Cue[] = [];
+    // Whoever speaks was already there, although the text says who it was afterwards.
+    for (const [k, p] of speaking) arrives.set(p, Math.min(k, arrives.get(p)!));
 
     // What they do, how they feel, what they take and what happens around them.
     const act = (i: number, change: Partial<Cue>, on?: Person): void => { cues.push({ line: a + i, on: on?.design.id ?? '', acts: [], shot: undefined, move: undefined, fx: undefined, ...change }); };

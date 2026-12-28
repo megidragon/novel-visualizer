@@ -133,12 +133,12 @@ export function improviseCharacter(name: string, culture: CultureId, looks: Look
   return CharacterDesign.parse({ ...human, ...looks, colors: human.colors.length ? colors : (looks.colors ?? []).filter(Boolean) });
 }
 
-/** A fully random but coherent person, for the workshop. */
-export function randomCharacter(random: Rng, culture: CultureId): CharacterDesign {
+/** A fully random but coherent person. `who`: what is already known about them. */
+export function randomCharacter(random: Rng, culture: CultureId, who: Looks = {}): CharacterDesign {
   const style = CULTURE_STYLE[culture];
   return improviseCharacter(`x${random()}`, culture, {
     name: '', figure: random.pick(['feminine', 'masculine'] as const), age: random.pick(ids(AGES)), build: random.pick(ids(BUILDS)),
-    hair: random.chance(0.4) ? random.pick(ids(HAIRS)) : random.pick(style.hair), outfit: random.pick(style.outfits), headwear: random.pick(style.headwear), held: random.pick(style.held),
+    hair: random.chance(0.4) ? random.pick(ids(HAIRS)) : random.pick(style.hair), outfit: random.pick(style.outfits), headwear: random.pick(style.headwear), held: random.pick(style.held), ...who,
   });
 }
 
@@ -146,7 +146,7 @@ export function randomCharacter(random: Rng, culture: CultureId): CharacterDesig
 /* Names                                                               */
 /* ------------------------------------------------------------------ */
 
-const SAID = '(?:dijo|decía|preguntó|respondió|contestó|replicó|exclamó|susurró|murmuró|gritó|chilló|gruñó|ordenó|añadió|explicó|insistió|protestó|repitió|suspiró|sonrió|asintió|admitió|pensó|bostezó|rugió|said|asked|replied|answered|whispered|shouted|muttered|cried|growled|added|explained|insisted|repeated|sighed|nodded|thought|exclaimed|smiled)';
+const SAID = '(?:dijo|decía|preguntó|preguntaba|respondió|contestó|replicó|exclamó|susurró|susurraba|murmuró|murmuraba|gritó|gritaba|chilló|gruñó|ordenó|añadió|explicó|insistió|insistía|protestó|repitió|repetía|suspiró|sonrió|asintió|admitió|pensó|pensaba|bostezó|rugió|comentó|advirtió|prometió|anunció|propuso|continuó|interrumpió|bramó|sollozó|balbuceó|tartamudeó|musitó|aseguró|confesó|aclaró|sentenció|cantó|cantaba|rió|rio|said|asked|replied|answered|whispered|shouted|muttered|cried|growled|added|explained|insisted|repeated|sighed|nodded|thought|exclaimed|smiled|announced|warned|promised|continued|interrupted|sobbed|stammered|confessed|mumbled|laughed|agreed|yelled|screamed|hissed|sang)';
 const TITLE = '(?:[Dd]on|[Dd]oña|[Ss]eñora?|[Ss]eñorita|[Mm]aese|[Mm]aestr[oa]|[Cc]apitán|[Rr]ey|[Rr]eina|[Pp]ríncipe|[Pp]rincesa|[Cc]onde|[Cc]ondesa|[Dd]uque|[Dd]uquesa|[Dd]octora?|[Pp]rofesora?|[Ss]or|[Ff]ray|[Pp]adre|[Mm]adre|[Hh]erman[oa]|[Tt]í[oa]|[Aa]buel[oa]|[Dd]etective|[Ii]nspector|[Ss]ir|[Ll]ord|[Ll]ady|[Kk]ing|[Qq]ueen|[Pp]rince|[Pp]rincess|[Cc]aptain|[Mm]ister|[Mm]rs?\\.?|[Mm]iss|[Mm]s\\.?|[Dd]r\\.?|[Pp]rofessor|[Aa]unt|[Uu]ncle|[Bb]rother|[Ss]ister|[Ff]ather|[Mm]other)';
 const NAME = '(\\p{Lu}\\p{L}{2,}(?: (?:de |del |de la |van |von )?\\p{Lu}\\p{L}{2,}){0,2}|\\p{Lu}{1,3}-?\\p{N}{1,4})';
 const INSIDE = '(?:[Ee]n|[Hh]acia|[Dd]esde|[Ii]n|[Ii]nto|[Nn]ear|[Aa]t)';
@@ -168,6 +168,8 @@ export function guessNames(lines: readonly Line[]): string[] {
     [new RegExp(`${SAID}\\s+(?:la |el |the )?(?:${TITLE} )?${NAME}`, 'gu'), 3],
     [new RegExp(`${NAME}\\s+${SAID}(?!\\p{L})`, 'gu'), 3],
     [new RegExp(`(?<!\\p{L})(?:${TITLE}|${beings}) ${NAME}`, 'gu'), 3],
+    // «El viejo Harún», but not «en la vieja Europa».
+    [new RegExp(`(?<!(?<!\\p{L})(?:${INSIDE}|de|por|sobre|toda) )(?<!\\p{L})(?:[Ee]l|[Ll]a) (?:viej[oa]|joven|ancian[oa]|pobre|pequeñ[oa]) ${NAME}`, 'gu'), 3],
     [new RegExp(`(?<=[\\p{Ll},;] )(?<!(?<!\\p{L})${INSIDE} )${NAME}`, 'gu'), 1],
     // Towns have names too: «en Madrid», «volvió a Madrid».
     [new RegExp(`(?<=(?<!\\p{L})${INSIDE} )${NAME}`, 'gu'), -1],
@@ -297,7 +299,7 @@ export function readLooks(text: string, culture: CultureId, spanish = true): Loo
   const looks: Looks = {};
   let years = 0;
   const flat = text.replace(YEARS, (_, a?: string, b?: string) => { const said = a ?? b ?? '', n = Number(said) || NUMBERS[said] || (said.startsWith('veinti') ? 25 : 0); years ||= n; return ' '; });
-  const old = count(flat, 'ancian[oa]|abuel[oa]|canos[oa]|arrugad[oa]|arrugas|(?:el|la|un|una|mas|muy|del|al) viej[oa](?! (?:abrigo|sombrero|vestido|traje|libro|reloj))|elderly|(?:the|an|very) old|oldest|grand(?:father|mother|pa|ma)|wrinkled?');
+  const old = count(flat, 'ancian[oa]|abuel[oa]|canos[oa]|arrugad[oa]|arrugas|(?:barba|melena) (?:blanca|cana)|(?:pelo|cabello) (?:blanco|cano)|white (?:beard|hair)|(?:el|la|un|una|mas|muy|del|al) viej[oa](?! (?:abrigo|sombrero|vestido|traje|libro|reloj))|elderly|(?:the|an|very) old|oldest|grand(?:father|mother|pa|ma)|wrinkled?');
   const small = count(flat, 'nin[oa]|cri[oa]|chiquill[oa]|mocos[oa]|(?:el|la) pequen[oa]|little (?:boy|girl)|child|boy|girl|kid'), young = count(flat, 'adolescente|muchach[oa]|chic[oa]|jovencit[oa]|aprendiza?|joven|teenager|youth|lad|lass|apprentice|young (?:man|woman)');
   if (years) looks.age = years < 13 ? 'child' : years < 20 ? 'teen' : years < 60 ? 'adult' : 'elder';
   else if (old || small || young) looks.age = old >= small && old >= young ? 'elder' : small >= young ? 'child' : 'teen';
@@ -395,6 +397,22 @@ const TRADE = TRADES.map(([words]) => words).join('|');
 const FOLK = ['nina|girl', 'nino|boy|child', 'anciana|vieja|old woman', 'anciano|viejo|old man', 'muchacha|chica|young woman', 'muchacho|chico|young man', 'abuela|grandmother', 'abuelo|grandfather', 'madre|mother', 'padre|father', 'mujer|woman', 'hombre|man', 'desconocido|desconocida|stranger'];
 const NOUNS: readonly [words: string, looks: Looks][] = [...BEINGS.map(([words, species]): [string, Looks] => [words, { species }]), ...TRADES.map(([words, looks]): [string, Looks] => [words, looks]), ...FOLK.map((words): [string, Looks] => [words, {}])];
 
+const AGED = 'viej[oa]|joven|ancian[oa]|pequeñ[oa]|pobre|buen[oa]?|gran|old|young|little|poor|good';
+/** What can follow a speech verb and is nobody: «repitió la pregunta», «dijo una voz», «susurró el otro». */
+const NOBODY = 'otr[oa]|mism[oa]|primer[oa]?|segund[oa]|tercer[oa]?|últim[oa]|voz|eco|coro|grupo|gente|multitud|radio|altavoz|megáfono|teléfono|televisor|pantalla|letrero|cartel|carta|nota|verdad|palabras?|pregunta|respuesta|nombre|frase|hora|cosa|oración|maldición|insulto|orden|plan|motivo|razón|historia|cuento|secreto|mentira|grito|suspiro|con|sin|que|por|para|mientras|desde|entre|muy|más|del|other|same|first|second|last|voice|echo|crowd|radio|truth|words?|question|answer|name|with|who|that|and|from|while';
+const SOMEBODY = `(un|una|el|la|su|mi|tu|the|an?|his|her|my) (?:(?:${AGED}) )?(?!(?:${NOBODY})(?!\\p{L}))(\\p{Ll}{3,})(?!\\p{L}| \\p{Lu})`;
+const SPEAKING = [new RegExp(`^(?:(?:le|les|me|te|nos|se) )?${SAID} ${SOMEBODY}`, 'u'), new RegExp(`^${SOMEBODY} ${SAID}(?!\\p{L})`, 'u')];
+
+/** «—¡Lámparas! —gritaba un vendedor.»: whoever speaks is somebody, even if they have no name and it is only once. */
+function nameless(lines: readonly Line[]): { noun: string; she: boolean }[] {
+  const found = new Map<string, { noun: string; she: boolean }>();
+  for (const [i, { kind, same, text }] of lines.entries()) {
+    const said = kind === 'n' && same && lines[i - 1]?.kind !== 'n' ? SPEAKING.map(way => way.exec(text)).find(Boolean) : null;
+    if (said) found.set(plain(said[2]), { noun: said[2], she: /^(?:una|la)$/.test(said[1]) || (!/^(?:un|el)$/.test(said[1]) && /(?:a|madre|mujer|mother|sister|wife|queen|witch|girl|woman|lady|aunt|daughter)$/.test(plain(said[2]))) });
+  }
+  return [...found.values()];
+}
+
 /** Some novels are told by one of their own: «Abrí la puerta y la vi.» */
 export const FIRST_PERSON = 'yo|dije|pregunte|conteste|respondi|grite|susurre|murmure|pense|me dije|exclame|i|myself';
 const MINE = /\b(?:yo|me|mi|mis|conmigo|i|my|myself)\b/g;
@@ -453,17 +471,18 @@ export function guessPeople(lines: readonly Line[], culture: CultureId, spanish 
     people.push(improviseCharacter(name, culture, role ? { ...looks, role } : looks));
   }
 
-  // Some never get a name: the wolf, the witch, the girl.
-  const whole = flat.join(' '), written = narrated.join(' '), around = known.filter(c => { const names = callings(c); return names && says(whole, names); });
-  for (const [words, looks] of NOUNS) {
+  // Some never get a name: the wolf, the witch, the girl who sells matches.
+  const heard = nameless(lines), whole = flat.join(' '), written = narrated.join(' '), around = known.filter(c => { const names = callings(c); return names && says(whole, names); });
+  const same = (words: string, noun: string): boolean => new RegExp(`^(?:${words})$`).test(plain(noun));
+  for (const [words, looks] of [...NOUNS, ...heard.filter(({ noun }) => !NOUNS.some(([words]) => same(words, noun))).map(({ noun }): [string, Looks] => [plain(noun), {}])]) {
     if (people.length >= most) break;
-    const said = [...whole.matchAll(new RegExp(`\\b(?:el|la|al|del|the) (${words})\\b(?! (?:de|of) )`, 'g'))];
-    if (said.length < 3) continue;
-    const as = said[0][0].replace(/^(?:al|del) /, 'el ');
+    const said = [...whole.matchAll(new RegExp(`\\b(?:el|la|al|del|the) (${words})\\b(?! (?:de|of) )`, 'g'))], voice = heard.find(({ noun }) => same(words, noun));
+    if (said.length < 3 && !voice) continue;
+    const as = voice ? `${spanish ? (voice.she ? 'la' : 'el') : 'the'} ${plain(voice.noun)}` : said[0][0].replace(/^(?:al|del) /, 'el ');
     if ([...known, ...people].some(c => says(callings(c), words)) || [...around, ...people].some(c => (looks.species && c.species === looks.species) || (kindOf(c) && new RegExp(`^${kindOf(c)}$`).test(as)))) continue;
-    const at = said[0].index + said[0][0].length - said[0][1].length, noun = written.length === whole.length ? written.slice(at, at + said[0][1].length).toLowerCase() : said[0][1], name = capital(`${as.split(' ')[0]} ${noun}`);
+    const at = voice ? 0 : said[0].index + said[0][0].length - said[0][1].length, noun = voice?.noun ?? (written.length === whole.length ? written.slice(at, at + said[0][1].length).toLowerCase() : said[0][1]), name = capital(`${as.split(' ')[0]} ${noun}`);
     const text = wordsAbout(words, all, flat), read = looks.species ? {} : readLooks(`${text} ${as}`, culture, spanish);
-    if (!looks.species && spanish && !looks.figure) read.figure = as.startsWith('la ') ? 'feminine' : 'masculine';
+    if (!looks.species && !looks.figure && (spanish || voice?.she)) read.figure = voice?.she || as.startsWith('la ') ? 'feminine' : 'masculine';
     people.push(improviseCharacter(name, culture, looks.species ? beast(looks.species, culture, tone(text, words, DYES, spanish)) : { ...looks, ...read }));
   }
   return people;
