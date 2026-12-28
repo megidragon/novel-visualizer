@@ -1,6 +1,6 @@
 # Novel Visualizer
 
-Convierte una novela en un espectáculo audiovisual. Le das un EPUB, un PDF o un archivo de texto, y una IA lo dirige escena por escena: decorados, personajes con voz propia, cámara, luz, clima y efectos.
+Convierte una novela en un espectáculo audiovisual. Le das un EPUB, un PDF o un archivo de texto, y una IA lo dirige escena por escena: decorados, personajes con voz propia, cámara, luz, clima y efectos. También puedes dirigirlo tú, sin IA, o retocar lo que ella haya hecho.
 
 ![Doce momentos del cuento de muestra, cada uno dibujado en un estilo distinto](docs/cuento.jpg)
 
@@ -21,7 +21,7 @@ npm start
 
 Abre la dirección que aparece en la terminal, normalmente `http://localhost:4321`. La instalación descarga unos 300 MB, casi todo el motor que graba las voces.
 
-La primera vez encontrarás el cuento de muestra ya dirigido, así que puedes verlo sin configurar nada. Para ver un libro tuyo, arrástralo a la ventana y pulsa «Empezar a dirigir». No hay que esperar a que termine: en cuanto están las primeras escenas, ya se puede ver.
+La primera vez encontrarás el cuento de muestra ya dirigido, así que puedes verlo sin configurar nada. Para ver un libro tuyo, arrástralo a la ventana y pulsa «Empezar a dirigir». No hay que esperar a que termine: en cuanto están las primeras escenas, ya se puede ver. Si prefieres hacerlo tú, pulsa «Dirigirlo a mano».
 
 ## Los capítulos
 
@@ -77,11 +77,35 @@ El agente recoge cada encargo, lo resuelve y lo entrega. Las escenas van apareci
 - Como se puede volver a ver, se guarda sin cifrar en `library/tokens.json`.
 - Lo que gasta sale del plan de quien lo usa. La página solo cuenta las consultas.
 - Un libro que espera a su agente no retrasa a los demás, y su capítulo siguiente no se dirige solo.
+- Lo que alguien haya dirigido a mano no se vuelve a dirigir sin preguntar antes.
 - Si nadie trae la respuesta en un día, o se reinicia la aplicación, hay que volver a pedir el capítulo.
 
 La documentación completa está en [apps/server/src/manual.ts](apps/server/src/manual.ts) y se descarga con la dirección de tu servidor ya puesta.
 
 Con `PUBLIC_URL`, la lista de IA solo muestra los programas que estén instalados en el servidor o en uso.
+
+## Dirigir a mano
+
+![El editor: el guion a la izquierda, la imagen en el centro y los planos para elegir a la derecha](docs/editor.jpg)
+
+El editor sirve para dirigir un capítulo desde el principio y para cambiar uno que ya tiene escenas, lo haya hecho quien lo haya hecho. Se abre con «Dirigirlo a mano» o «Editar» en la página del libro, con el lápiz de cada capítulo o, mientras lo ves, con la tecla `M`, que te lleva a ese mismo momento.
+
+Un capítulo sin dirigir se puede empezar de dos maneras. «Con un borrador», la aplicación reparte el texto en escenas, reconoce quién habla y pone las cámaras, al instante y sin IA. «Desde cero», todo queda en una sola escena con el escenario vacío.
+
+Después eliges una línea del guion, ves cómo queda y cambias lo que quieras:
+
+| Parte | Qué se puede cambiar |
+|---|---|
+| **Escena** | El título, el lugar, la hora, el tiempo, la atmósfera, los objetos y dónde está cada uno, si es un recuerdo, un sueño o un cuento, y su estilo de dibujo |
+| **Personajes** | Quién está, cuándo entra y cuándo sale, dónde se pone, su postura, su emoción y lo que lleva en la mano |
+| **Cámara** | El plano, a quién mira y cómo se mueve. En «Automática» la elige la aplicación |
+| **Línea** | Si es narración, diálogo o pensamiento, quién la dice, el silencio de después y el efecto que se ve. También se puede dividir en dos, no mostrarla o añadir un momento sin palabras |
+
+Casi todo se elige viendo la propia escena con cada opción. A los personajes también se los puede pulsar en la imagen, o arrastrar su nombre a otro sitio. Lo que hace cada uno sigue así hasta que lo cambies en otra línea.
+
+No hay que guardar: se guarda solo y se puede deshacer. El texto del libro no se pierde nunca, y lo que dejes de mostrar se queda en el guion por si lo quieres recuperar. Cuando llevas unos segundos sin cambiar nada, se graban las voces de las escenas que lo necesiten.
+
+Los personajes, los escenarios y los objetos nuevos se crean desde el editor o desde la página del libro. Los objetos se montan con piezas sencillas, como cajas, cilindros o siluetas dibujadas punto a punto, y también se puede partir de uno que ya exista.
 
 ## Qué sabe dibujar
 
@@ -94,7 +118,7 @@ Con `PUBLIC_URL`, la lista de IA solo muestra los programas que estén instalado
 | **Actuación** | 30 poses, 16 emociones y 18 efectos |
 | **Cámara** | 15 planos y 9 movimientos |
 
-Lo que no está en esas listas, la IA puede esculpirlo con piezas simples: un artefacto raro, un monumento, una nave.
+Lo que no está en esas listas se puede montar con piezas simples: un artefacto raro, un monumento, una nave. Lo hace la IA cuando hace falta, o tú en el editor de objetos.
 
 Cada libro tiene un estilo principal y otros para los recuerdos, los sueños y los cuentos dentro del cuento. La aplicación entera cambia de aspecto con él.
 
@@ -110,6 +134,8 @@ Si a un capítulo le faltan voces, por ejemplo porque cerraste la aplicación mi
 
 ## Teclas
 
+Al ver un capítulo:
+
 | Tecla | Qué hace |
 |---|---|
 | `Espacio` o `K` | Pausar y seguir |
@@ -118,8 +144,27 @@ Si a un capítulo le faltan voces, por ejemplo porque cerraste la aplicación mi
 | `E` y `Mayús` + `E` | Estilo siguiente y anterior |
 | `O` | Volver al estilo del libro |
 | `C` | Devolver la cámara después de moverla con el ratón |
+| `M` | Cambiar este momento a mano |
 | `F` | Pantalla completa |
 | `Esc` | Salir |
+
+En el editor:
+
+| Tecla | Qué hace |
+|---|---|
+| `↑` `↓` | Línea anterior y siguiente. Con `Mayús` se eligen varias |
+| `Av Pág` y `Re Pág` | Escena siguiente y anterior |
+| `Espacio` | Ver desde esta línea, o parar |
+| `R` | Ver solo esta línea |
+| `E` | Escribir en el texto |
+| `1` a `8`, y `0` | La dice ese personaje de la escena, o ninguno |
+| `A` | Cámara automática, o fija |
+| `O` | Otra cámara |
+| `N` | Empezar otra escena en esta línea |
+| `D` | Dividir la línea en dos |
+| `S` | Añadir un momento sin palabras |
+| `Supr` | No mostrar la línea |
+| `Ctrl` + `Z` y `Ctrl` + `Y` | Deshacer y rehacer |
 
 ## Cómo funciona
 
@@ -129,10 +174,12 @@ Si a un capítulo le faltan voces, por ejemplo porque cerraste la aplicación mi
 4. **Voces.** Se graba cada escena y se apunta cuándo empieza cada línea, para que la boca, el globo y la cámara vayan a la vez.
 5. **Escenario.** El navegador construye el lugar y los personajes con geometría propia, los anima y los pinta en el estilo elegido.
 
+Lo que se dirige a mano se guarda con la misma forma que lo que dirige la IA: escenas con sus anotaciones. Por eso un capítulo puede pasar de una a otra. Un capítulo hecho a mano solo se vuelve a dirigir con IA si lo pides, y antes se avisa de que se perderán los cambios.
+
 Si una respuesta llega incompleta o mal escrita, se aprovecha lo que sirve. Si no sirve nada, ese tramo se dirige por palabras clave y el espectáculo no se corta.
 
 ```
-packages/core    el vocabulario, los esquemas y la dirección sin IA
+packages/core    el vocabulario, los esquemas, la dirección sin IA y los cambios a mano
 packages/stage   el motor: mundos, personajes, estilos, cámara y efectos (Three.js)
 apps/server      lectura de libros, dirección con IA, voces y API (Hono)
 apps/web         la aplicación (React)
