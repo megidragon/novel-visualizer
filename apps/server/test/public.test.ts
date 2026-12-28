@@ -15,7 +15,7 @@ test('behind a proxy it also answers to its public name, and to no other', async
 
 test('in public it is closed before there is anybody, and the session only travels encrypted', async () => {
   const s = await house({ always: true }), jar = {}, visit = s.visit(jar, {}, HERE);
-  assert.deepEqual((await visit('GET', '/session')).said, { required: true, user: null, users: false });
+  assert.deepEqual((await visit('GET', '/session')).said, { required: true, user: null, users: false, admin: false, signUp: false });
   assert.equal((await visit('GET', '/books')).status, 401);
   await s.accounts.set('ana', PASSWORD);
   assert.match((await visit('POST', '/session', { name: 'ana', password: PASSWORD })).cookie, /^__Host-nv-session=[\w-]{43}; Max-Age=5184000; Path=\/; HttpOnly; Secure; SameSite=Strict$/);

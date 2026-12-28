@@ -15,7 +15,8 @@ const TEXT = [
 ];
 
 async function desk(options: HouseOptions = {}) {
-  const home = await house(options), go = home.visit();
+  // Voices are only for the tests that ask for them.
+  const home = await house({ ...options, settings: { voices: false, ahead: false, ...options.settings } }), go = home.visit();
   const book = await home.library.addLines({ title: 'El faro', author: '', language: 'es', index: 'none', chapters: TEXT.map((lines, i) => ({ title: `Capítulo ${i + 1}`, lines: toLines(lines) })) }, 'text');
   const at = `/books/${book.id}`, info = (n = 0): BookInfo['chapters'][number] => home.library.get(book.id)!.chapters[n];
   const idle = async (): Promise<void> => {
@@ -58,6 +59,8 @@ test('a chapter can be started without any AI, from a draft or from nothing', as
   // Nothing is replaced by accident.
   assert.equal((await go('POST', `${at}/chapters/0/draft`, { how: 'auto' })).status, 409);
   const auto = await go('POST', `${at}/chapters/0/draft`, { how: 'auto', again: true }), scenes = (auto.said as ChapterContent).scenes;
+  assert.deepEqual([blank.said.take, auto.said.take, info().take, info().takes.map(t => [t.hand, t.by, t.scenes])], [1, 2, 2, [[true, null, 1], [true, null, scenes.length]]], 'nor lost: it is another way of watching it');
+  assert.deepEqual((await go('GET', `${at}/chapters/0?take=1`)).said.scenes, blank.said.scenes);
   assert.ok(scenes.length > 1 && scenes.some(s => s.cast.length > 0) && scenes.every(s => s.beats.every(b => b.auto)));
   assert.deepEqual((await go('GET', `${at}/chapters/0`)).said.scenes, scenes);
 
@@ -95,27 +98,64 @@ test('what is directed by hand is kept, and nobody steps on anybody', async () =
   assert.equal((await go('PUT', `${at}/chapters/1/scenes`, { scenes })).status, 400, 'nor put in another chapter');
 });
 
-test('nobody edits what an AI is writing', async () => {
+test('whoever edits goes on while an AI directs the chapter in another way, and nothing of theirs is lost', async () => {
   let give = (): void => undefined;
-  const { go, at, info, producer, book, idle } = await desk({ open: () => new Promise(resolve => { give = () => resolve(null); }) });
-  const { scenes } = (await go('POST', `${at}/chapters/0/draft`, { how: 'auto' })).said as ChapterContent, mine = scenes.with(0, { ...scenes[0], title: 'Otro título' });
+  const { go, at, info, producer, book, idle, library } = await desk({ open: () => new Promise(resolve => { give = () => resolve(null); }) });
+  const { scenes } = (await go('POST', `${at}/chapters/0/draft`, { how: 'auto' })).said as ChapterContent, named = (title: string): Scene[] => scenes.with(0, { ...scenes[0], title });
   producer.direct(book, 0, true);
   await until(() => info().status === 'directing');
-  const busy = await go('PUT', `${at}/chapters/0/scenes`, { scenes: mine, base: fingerprint(scenes) });
-  assert.deepEqual([busy.status, busy.said.refused], [409, 'busy']);
-  assert.equal((await go('POST', `${at}/chapters/0/draft`, { how: 'blank', again: true })).status, 409);
+  const kept = await go('PUT', `${at}/chapters/0/scenes`, { scenes: named('Uno'), base: fingerprint(scenes), take: 1 });
+  assert.deepEqual([kept.status, kept.said.take, info().status, info().scenes.length], [200, 1, 'directing', scenes.length]);
+  assert.equal((await go('POST', `${at}/chapters/0/draft`, { how: 'blank', again: true })).said.refused, 'busy', 'only one more at a time');
   assert.equal((await go('POST', `${at}/chapters/1/draft`, { how: 'blank' })).status, 201, 'other chapters are free');
 
   await go('POST', `${at}/chapters/0/stop`);
-  assert.deepEqual([info().status, info().hand], ['ready', true], 'it is as it was');
-  assert.equal((await go('PUT', `${at}/chapters/0/scenes`, { scenes: mine, base: fingerprint(scenes) })).status, 200);
+  assert.deepEqual([info().status, info().hand, info().takes.length, (await library.scenes(book, 0))[0].title], ['ready', true, 1, 'Uno'], 'it is as they left it');
   give();
   await idle();
   producer.direct(book, 0, true);
   await until(() => info().status === 'directing');
   give();
   await idle();
-  assert.deepEqual([info().status, info().hand], ['ready', undefined], 'directed again, there is nothing of theirs');
+  assert.deepEqual([info().status, info().take, info().hand, info().takes.map(t => t.hand)], ['ready', 2, undefined, [true, undefined]], 'the new one is watched, and nobody has touched it');
+
+  // They can go on with theirs, which nobody watches now, or watch it again.
+  assert.equal((await go('PUT', `${at}/chapters/0/scenes`, { scenes: named('Dos'), base: fingerprint(named('Uno')), take: 1 })).said.take, 1);
+  assert.deepEqual([info().take, info().hand, (await library.scenes(book, 0, 1))[0].title, (await library.scenes(book, 0))[0].title === 'Dos'], [2, undefined, 'Dos', false]);
+  assert.deepEqual((await go('PUT', `${at}/chapters/0`, { take: 1 })).said.hand, true);
+
+  // In another window somebody throws away the one that is on the table.
+  await go('DELETE', `${at}/chapters/0?take=1`);
+  const lost = await go('PUT', `${at}/chapters/0/scenes`, { scenes: named('Tres'), base: fingerprint(named('Dos')), take: 1 });
+  assert.deepEqual([lost.status, lost.said.refused, info().take], [409, 'changed', 2]);
+  const back = await go('PUT', `${at}/chapters/0/scenes`, { scenes: named('Tres'), base: null, take: 1 });
+  assert.deepEqual([back.said.take, info().take, info().takes.map(t => [t.id, t.hand])], [3, 3, [[2, undefined], [3, true]]], 'and whoever insists has it back');
+});
+
+test('nobody edits what an AI is directing for the first time', async () => {
+  let give = (): void => undefined;
+  const { go, at, info, producer, book, idle } = await desk({ open: () => new Promise(resolve => { give = () => resolve(null); }) }), { said } = await go('POST', `${at}/chapters/0/draft`, { how: 'blank' });
+  await go('DELETE', `${at}/chapters/0`);
+  producer.direct(book, 1);
+  await until(() => info(1).status === 'directing');
+  const mine = said.scenes.map((s: Scene) => ({ ...s, beats: s.beats.filter(b => b.line < 2) }));
+  const busy = await go('PUT', `${at}/chapters/1/scenes`, { scenes: mine, base: null });
+  assert.deepEqual([busy.status, busy.said.refused], [409, 'busy']);
+  give();
+  await idle();
+  assert.deepEqual([info(1).status, info(1).hand], ['ready', undefined]);
+});
+
+test('what an AI said about a scene, for whoever directs what follows, is not lost by changing it by hand', async () => {
+  const { go, at, library, book } = await desk({ open: async () => scripted(({ name }) => JSON.stringify(name === 'book_survey'
+    ? { logline: 'Un faro.', characters: [{ name: 'Marta' }], places: [{ id: 'faro', name: 'El faro' }] }
+    : { synopsis: 'Marta llega al faro.', scenes: [{ from: 0, place: 'faro', cast: [{ who: 'marta' }] }] })) });
+  await go('POST', `${at}/chapters/0/direct`, { director: { provider: 'openrouter' } });
+  while ((await go('GET', at)).said.chapters[0].status !== 'ready') await new Promise(resolve => setTimeout(resolve, 5));
+  const told = async (): Promise<string[]> => (await library.scenes(book, 0)).map(s => s.story ?? ''), before = (await told()).join(' ').trim(), { said } = await go('GET', `${at}/chapters/0`);
+  assert.ok(before.includes('Marta llega al faro.') && !('story' in said.scenes[0]), 'only the server knows it');
+  await go('PUT', `${at}/chapters/0/scenes`, { scenes: cut(said.scenes, 0, 2), base: fingerprint(said.scenes) });
+  assert.deepEqual([(await told()).join(' ').trim(), book.chapters[0].takes[0].by, book.chapters[0].takes[0].hand], [before, 'de mentira', true], 'and who directed it is still known');
 });
 
 test('what an AI finds about the book joins what someone has begun by hand in the meantime', async () => {

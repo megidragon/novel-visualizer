@@ -4,13 +4,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import os from 'node:os';
 import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
-import type { Settings } from '@nv/core';
 import { Accounts } from './accounts.ts';
-import { bestProvider } from './ai/index.ts';
+import { bestProvider, openModel } from './ai/index.ts';
 import { createApi } from './api.ts';
-import { changeSettings, defaultSettings, envProvider, HOST, LIBRARY_DIR, PORT, PUBLIC_HOST, readSettings, WEB_DIR } from './config.ts';
+import { Choices } from './choices.ts';
+import { envProvider, HOST, LIBRARY_DIR, PORT, PUBLIC_HOST, WEB_DIR } from './config.ts';
 import { openDemo } from './demo/index.ts';
-import { read, save } from './disk.ts';
+import { save } from './disk.ts';
 import { sendFile } from './files.ts';
 import { Keys } from './keys.ts';
 import { Library } from './library.ts';
@@ -26,19 +26,6 @@ try {
 
 const production = process.argv.includes('--production');
 const settingsFile = path.join(LIBRARY_DIR, 'settings.json');
-
-async function openSettings(): Promise<{ get(): Settings; set(change: unknown): Promise<Settings> }> {
-  const saved = await read<Partial<Settings> | null>(settingsFile, null), chosen = Boolean(saved?.provider);
-  let current = readSettings(saved, defaultSettings(envProvider ?? (chosen ? 'none' : await bestProvider())));
-  return {
-    get: () => current,
-    async set(change) {
-      current = changeSettings(change, current);
-      await save(settingsFile, JSON.stringify(current, null, 2));
-      return current;
-    },
-  };
-}
 
 type Handler = (request: IncomingMessage, response: ServerResponse) => void;
 
@@ -64,8 +51,8 @@ function builtApp(): Handler {
 const library = await Library.open(LIBRARY_DIR), keys = await Keys.open(LIBRARY_DIR);
 // The sample story comes only once: whoever deletes it does not want it back.
 const firstTime = !existsSync(settingsFile) && !library.list().length;
-const [recorder, settings, accounts] = await Promise.all([openRecorder(), openSettings(), Accounts.open(LIBRARY_DIR, Boolean(PUBLIC_HOST))]);
-const producer = new Producer({ library, recorder, settings: () => settings.get() });
+const [recorder, settings, accounts] = await Promise.all([openRecorder(), Choices.open(LIBRARY_DIR, async () => envProvider ?? bestProvider()), Accounts.open(LIBRARY_DIR, Boolean(PUBLIC_HOST))]);
+const producer = new Producer({ library, recorder, settings: seat => settings.get(seat), seat: owner => accounts.seat(owner), open: (chosen, seat) => openModel(chosen, keys.ring(seat)) });
 const api = getRequestListener(createApi({ library, producer, recorder, settings, accounts, keys }).fetch);
 if (firstTime) {
   await save(settingsFile, '{}');

@@ -7,9 +7,9 @@ import type { Producer } from '../producer.ts';
 import { readScript } from './script.ts';
 import { AUTHOR, CHAPTERS, DESIGN, TITLE } from './story.ts';
 
-export async function addDemo(library: Library): Promise<BookInfo> {
+export async function addDemo(library: Library, owner: string | null = null): Promise<BookInfo> {
   const chapters = CHAPTERS.map(({ title, scenes }) => ({ title, ...readScript(scenes) }));
-  const book = await library.addLines({ title: TITLE, author: AUTHOR, language: 'es', chapters, index: 'contents' }, 'demo');
+  const book = await library.addLines({ title: TITLE, author: AUTHOR, language: 'es', chapters, index: 'contents' }, 'demo', undefined, owner);
   const bible = { ...emptyBible(), logline: DESIGN.logline, genre: DESIGN.genre, era: DESIGN.era, arts: ArtPlan.parse(DESIGN.arts) };
   adopt(bible, {
     newCharacters: DESIGN.characters.map(character => CharacterDesign.parse(character)),
@@ -30,10 +30,9 @@ export async function addDemo(library: Library): Promise<BookInfo> {
   return book;
 }
 
-/** Finds the sample story, or brings it back, and gives it a voice. */
-export async function openDemo(library: Library, producer: Producer): Promise<BookInfo> {
-  const known = library.list().find(book => book.format === 'demo');
-  const book = (known && library.get(known.id)) ?? (await addDemo(library));
+/** Finds the sample story of someone, or brings it back, and gives it a voice. */
+export async function openDemo(library: Library, producer: Producer, owner: string | null = null, owns = (whose: string | null): boolean => whose === owner): Promise<BookInfo> {
+  const book = library.all().find(b => b.format === 'demo' && !b.of && owns(b.owner)) ?? (await addDemo(library, owner));
   void (async () => {
     for (const chapter of book.chapters.keys()) await producer.voice(book, chapter);
   })();

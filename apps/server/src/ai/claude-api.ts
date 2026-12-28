@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import Anthropic from '@anthropic-ai/sdk';
 import { getCredentialsPath, loadConfig } from '@anthropic-ai/sdk/core/credentials';
 import type { Effort, Usage } from '@nv/core';
-import { env, written } from '../config.ts';
+import { env, HOUSE, written, type Keyring } from '../config.ts';
 import { ModelError, parseAnswer, type Answer, type Model, type Question } from './model.ts';
 
 export const CLAUDE_MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'];
@@ -37,17 +37,21 @@ export async function claudeAccepts(apiKey: string): Promise<boolean> {
 export class ClaudeApi implements Model {
   readonly label: string;
   readonly small = false;
-  /** It finds by itself what is in the environment, but not what was written in the page. */
-  private readonly client = new Anthropic({ maxRetries: 4, apiKey: written.get('ANTHROPIC_API_KEY') });
+  readonly room: number;
+  private readonly client: Anthropic;
   private readonly model: string;
-  private readonly effort: Effort;
+  readonly effort: Effort;
   /** Turned off when the API cannot work with our schema; the prompt describes the format anyway. */
   private structured = true;
 
-  constructor(model: string, effort: Effort) {
+  constructor(model: string, effort: Effort, keys: Keyring = HOUSE) {
+    // It finds by itself what is in the environment, but not what was written in the page. And what is in the
+    // environment is only for whoever runs this.
+    this.client = new Anthropic({ maxRetries: 4, ...(keys.house ? { apiKey: written.get('ANTHROPIC_API_KEY') } : { apiKey: keys.get('ANTHROPIC_API_KEY'), authToken: null }) });
     this.model = model || CLAUDE_MODELS[0];
     this.effort = effort;
     this.label = this.model;
+    this.room = /-(?:3|4-[0-5])(?:-|$)/.test(this.model) ? 200_000 : 1_000_000;
   }
 
   async ask<T>(question: Question<T>): Promise<Answer<T>> {
@@ -71,7 +75,7 @@ export class ClaudeApi implements Model {
   }
 
   private async send<T>(question: Question<T>): Promise<Anthropic.Beta.BetaMessage> {
-    const { model, effort } = this;
+    const { model, effort } = this, { prompt, shared = 0 } = question;
     // The first 4.x models know neither adaptive thinking nor effort.
     const modern = !/-(?:3|4-[0-5])(?:-|$)/.test(model);
     // Models with safety classifiers that can hand a declined request over to another model.
@@ -82,7 +86,7 @@ export class ClaudeApi implements Model {
           model,
           max_tokens: MAX_TOKENS,
           system: [{ type: 'text', text: question.system, cache_control: { type: 'ephemeral' } }],
-          messages: [{ role: 'user', content: question.prompt }],
+          messages: [{ role: 'user', content: shared ? [{ type: 'text', text: prompt.slice(0, shared), cache_control: { type: 'ephemeral' } }, { type: 'text', text: prompt.slice(shared) }] : prompt }],
           ...(modern ? { thinking: { type: 'adaptive' } } : {}),
           output_config: {
             ...(modern ? { effort } : {}),

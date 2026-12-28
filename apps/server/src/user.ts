@@ -2,6 +2,7 @@
  * npm run user                      who can come in
  * npm run user -- <name>            adds a user, or changes their password
  * npm run user -- --remove <name>   takes a user away
+ * npm run user -- --admin <name>    lets them run the application too
  *
  * It can be used while the application is running.
  */
@@ -24,17 +25,20 @@ async function password(question: string): Promise<string> {
   return answer;
 }
 
-const args = process.argv.slice(2), removing = args[0] === '--remove', name = args.slice(removing ? 1 : 0).join(' ');
+const args = process.argv.slice(2), removing = args[0] === '--remove', promoting = args[0] === '--admin', name = args.slice(removing || promoting ? 1 : 0).join(' ');
 await mkdir(LIBRARY_DIR, { recursive: true });
 const accounts = await Accounts.open(LIBRARY_DIR);
 try {
   if (!name) {
     const names = accounts.names();
-    console.log(names.length ? `Pueden entrar: ${names.join(', ')}.` : 'No hay ningún usuario.');
-    console.log('Para añadir uno o cambiar su contraseña: npm run user -- nombre\nPara quitarlo: npm run user -- --remove nombre');
+    console.log(names.length ? `Pueden entrar: ${names.map(n => (accounts.isAdmin(n) ? `${n} (administra)` : n)).join(', ')}.` : 'No hay ningún usuario.');
+    console.log('Para añadir uno o cambiar su contraseña: npm run user -- nombre\nPara quitarlo: npm run user -- --remove nombre\nPara que también administre: npm run user -- --admin nombre');
   } else if (removing) {
     if (!(await accounts.remove(name))) throw new Refused(400, `No hay ningún usuario que se llame «${name}».`);
-    console.log(`«${name}» ya no puede entrar.`);
+    console.log(`«${name}» ya no puede entrar. Sus libros pasan a quien administra la aplicación.`);
+  } else if (promoting) {
+    if (!(await accounts.promote(name))) throw new Refused(400, `No hay ningún usuario que se llame «${name}».`);
+    console.log(`«${name}» administra la aplicación.`);
   } else {
     const first = await password('Contraseña: ');
     if (process.stdin.isTTY && first !== (await password('Otra vez: '))) throw new Refused(400, 'No son iguales. Vuelve a probar.');

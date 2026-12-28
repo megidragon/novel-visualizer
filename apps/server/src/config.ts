@@ -2,8 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
-import type { CustomId, CustomProvider, Effort, ProviderId, Settings } from '@nv/core';
-import { PROVIDERS } from '@nv/core';
+import type { Context, CustomId, CustomProvider, Effort, ProviderId, Settings } from '@nv/core';
+import { MOST_CONTEXT, PROVIDERS } from '@nv/core';
 
 export const ROOT = path.resolve(import.meta.dirname, '../../..');
 
@@ -30,6 +30,16 @@ export function readEnv(): void {
 
 export const env = (name: string): string => written.get(name) ?? given(name);
 
+/** The keys that someone can use. */
+export interface Keyring {
+  get(name: string): string;
+  /** Written in the page or in `.env`. */
+  from(name: string): 'page' | 'file' | null;
+  /** Of whoever runs the application, who also has the programs, the sessions and the network of this computer. */
+  house: boolean;
+}
+export const HOUSE: Keyring = { get: env, from: name => (written.has(name) ? 'page' : env(name) ? 'file' : null), house: true };
+
 readEnv();
 
 export const PORT = Number(env('PORT')) || 4321;
@@ -54,8 +64,12 @@ export const envModel = env('AI_MODEL');
 
 export function defaultSettings(provider: ProviderId): Settings {
   const effort = env('AI_EFFORT');
-  return { provider, model: provider === envProvider ? envModel : '', effort: isEffort(effort) ? effort : 'medium', voices: true, ahead: true, custom: [] };
+  return { provider, model: provider === envProvider ? envModel : '', effort: isEffort(effort) ? effort : 'medium', context: null, voices: true, ahead: true, custom: [] };
 }
+
+/** What other users can direct with: services on the internet, with a key of their own, or the agent of their own computer. */
+export const FOR_MEMBERS: readonly ProviderId[] = ['openrouter', 'claude-api', 'agent', 'none'];
+export const forMembers = (settings: Settings): Settings => ({ ...settings, ...(FOR_MEMBERS.includes(settings.provider) ? {} : { provider: 'none', model: '' }), custom: [] });
 
 /** `https://example.com` and `https://example.com/v1/chat/completions` are the same service; null if it is not an address. */
 export function serviceUrl(value: string): string | null {
@@ -103,6 +117,13 @@ export function changeSettings(change: unknown, current: Settings): Settings {
   return next;
 }
 
+function readContext(value: unknown, base: Context | null): Context | null {
+  if (value === undefined) return base;
+  if (!value || typeof value !== 'object') return null;
+  const chapters = (key: keyof Context): number => Math.min(MOST_CONTEXT[key], Math.max(0, Math.round(Number((value as Record<string, unknown>)[key])) || 0));
+  return { before: chapters('before'), after: chapters('after') };
+}
+
 export function readSettings(value: unknown, base: Settings): Settings {
   const source = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   const custom = !Array.isArray(source.custom) ? base.custom : (source.custom as (Record<string, unknown> | null)[]).flatMap(entry => {
@@ -114,6 +135,7 @@ export function readSettings(value: unknown, base: Settings): Settings {
     provider: known(source.provider) ? source.provider : known(base.provider) ? base.provider : 'none',
     model: typeof source.model === 'string' ? source.model.trim().slice(0, 120) : base.model,
     effort: typeof source.effort === 'string' && isEffort(source.effort) ? source.effort : base.effort,
+    context: readContext(source.context, base.context),
     voices: typeof source.voices === 'boolean' ? source.voices : base.voices,
     ahead: typeof source.ahead === 'boolean' ? source.ahead : base.ahead,
     custom,

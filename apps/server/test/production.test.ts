@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import type { BookInfo, Scene, Settings } from '@nv/core';
+import type { BookInfo, Line, Scene, Settings } from '@nv/core';
 import { ModelError, type Model } from '../src/ai/index.ts';
 import { Accounts } from '../src/accounts.ts';
 import { createApi } from '../src/api.ts';
@@ -40,7 +40,7 @@ async function studio(model: Model | (() => Promise<Model>) = scripted(answer), 
       return { file: `${path.basename(target)}.wav`, duration: 9, cues: scene.beats.map((_, i) => ({ start: i, end: i + 1 })) };
     },
   };
-  let settings: Settings = { provider: 'none', model: '', effort: 'low', voices: true, ahead: true, custom: [] };
+  let settings: Settings = { provider: 'none', model: '', effort: 'low', voices: true, ahead: true, context: null, custom: [] };
   const producer = new Producer({ library, recorder, settings: () => settings, open: typeof model === 'function' ? model : async () => model });
   const accounts = await Accounts.open(folder), keys = await Keys.open(folder);
   const api = createApi({ library, producer, recorder, accounts, keys, settings: { get: () => settings, set: async change => (settings = { ...settings, ...(change as Partial<Settings>) }) } });
@@ -50,6 +50,11 @@ async function studio(model: Model | (() => Promise<Model>) = scripted(answer), 
   };
   const json = async <T>(url: string, init?: RequestInit): Promise<T> => (await api.request(url, init)).json() as Promise<T>;
   return { folder, library, producer, accounts, keys, api, recorded, idle, json, settings: (change: Partial<Settings>) => (settings = { ...settings, ...change }) };
+}
+
+/** Waits for something that is about to happen, however busy the computer is. */
+async function until(happens: () => boolean, what = 'it never happened'): Promise<void> {
+  for (const limit = Date.now() + 5000; !happens(); await new Promise(resolve => setTimeout(resolve, 5))) assert.ok(Date.now() < limit, what);
 }
 
 const upload = (chapters = 3, paragraphs = 16): RequestInit => {
@@ -78,8 +83,10 @@ test('from upload to a chapter with voices, and still there after a restart', as
   assert.equal(ready.usage.calls, 2);
   assert.ok(!('progress' in ready.chapters[0]));
 
-  const { scenes, lines } = await s.json<{ scenes: Scene[]; lines: unknown[] }>(`/api/books/${book.id}/chapters/0`);
-  assert.equal(scenes.reduce((sum, scene) => sum + scene.beats.length, 0), lines.length);
+  const { scenes, lines } = await s.json<{ scenes: Scene[]; lines: Line[] }>(`/api/books/${book.id}/chapters/0`);
+  // Long lines are told in pieces, but not a word is lost.
+  assert.equal(scenes.flatMap(scene => scene.beats.map(beat => beat.text)).join(' '), lines.map(line => line.text).join(' '));
+  assert.deepEqual([...new Set(scenes.flatMap(scene => scene.beats.map(beat => Math.floor(beat.line))))], lines.map((_, i) => i));
   const audio = await s.api.request(`/api/books/${book.id}/audio/${scenes[0].audio?.file}`, { headers: { range: 'bytes=4-7' } });
   assert.deepEqual([audio.status, audio.headers.get('content-range'), await audio.text()], [206, 'bytes 4-7/14', '0123']);
 
@@ -90,7 +97,19 @@ test('from upload to a chapter with voices, and still there after a restart', as
   assert.deepEqual((await readdir(s.folder)).filter(name => name.startsWith('el-faro')), []);
 });
 
-test('directing again replaces scenes and recordings', async () => {
+test('a new book is told how the others of the same reader are drawn', async () => {
+  const model = scripted(answer), s = await studio(model), surveys = (): string[] => model.prompts.filter(p => p.includes('Now decide how this book looks')), shelf = /ON THE SAME SHELF there are already books drawn in: ([a-z, ]+)\./;
+  for (let n = 0; n < 3; n++) {
+    const { id } = await s.json<BookInfo>('/api/books', upload());
+    // Somebody else's books are on another shelf.
+    if (n === 2) s.library.get(id)!.owner = 'otra';
+    await s.api.request(`/api/books/${id}/chapters/0/direct`, post());
+    await s.idle();
+  }
+  assert.deepEqual(surveys().map(p => shelf.exec(p)?.[1]), [undefined, 'ink', undefined]);
+});
+
+test('directing again is one more take, and a new narrator records everything again', async () => {
   const s = await studio();
   const book = s.library.get(((await (await s.api.request('/api/books', upload(1))).json()) as BookInfo).id) as BookInfo;
   s.producer.direct(book, 0);
@@ -102,8 +121,8 @@ test('directing again replaces scenes and recordings', async () => {
   s.producer.direct(book, 0, true);
   await s.idle();
   const second = await readdir(path.join(s.folder, book.id, 'audio'));
-  assert.equal(second.length, first.length);
-  assert.ok(second.every(name => !first.includes(name)));
+  assert.equal(second.length, first.length * 2);
+  assert.ok(first.every(name => second.includes(name)));
 
   await s.api.request(`/api/books/${book.id}`, { method: 'PATCH', body: JSON.stringify({ narrator: 'high', arts: { now: 'noir' } }) });
   await s.idle();
@@ -126,7 +145,7 @@ test('a failure in the middle keeps what was done, and one at the start what the
   s.producer.direct(book, 0, true);
   await s.idle();
   const scenes = await s.library.scenes(book, 0), files = await readdir(path.join(s.folder, book.id, 'audio'));
-  assert.deepEqual([chapter.status, chapter.error, scenes.at(-1)!.beats.at(-1)!.line], ['ready', undefined, chapter.lines - 1]);
+  assert.deepEqual([chapter.status, chapter.error, Math.floor(scenes.at(-1)!.beats.at(-1)!.line)], ['ready', undefined, chapter.lines - 1]);
 
   closed = 0;
   s.producer.direct(book, 0, true);
@@ -177,7 +196,7 @@ test('what is saved while someone reads it is not lost', async () => {
 });
 
 test('stopping leaves no half chapters and a missing key explains itself', async () => {
-  let release = (): void => undefined;
+  let release: (() => void) | undefined;
   const slow: Model = {
     label: 'lento', small: true,
     ask: question => new Promise((resolve, reject) => {
@@ -189,15 +208,13 @@ test('stopping leaves no half chapters and a missing key explains itself', async
   const book = s.library.get(((await (await s.api.request('/api/books', upload())).json()) as BookInfo).id) as BookInfo;
   s.producer.direct(book, 0);
   s.producer.direct(book, 1);
-  await new Promise(resolve => setTimeout(resolve, 30));
+  await until(() => Boolean(release), 'the survey is asked for');
   assert.deepEqual([book.surveying, book.chapters[0].status, book.chapters[1].status], [true, 'directing', 'queued']);
-  release();
-  await new Promise(resolve => setTimeout(resolve, 30));
-  assert.equal(book.surveying, false);
+  release!();
+  await until(() => !book.surveying, 'the survey ends');
   s.producer.cancel(book, 0);
   assert.deepEqual([book.chapters[0].status, book.chapters[0].scenes.length], ['idle', 0]);
-  await new Promise(resolve => setTimeout(resolve, 30));
-  assert.equal(book.chapters[1].status, 'directing', 'the next one goes on');
+  await until(() => book.chapters[1].status === 'directing', 'the next one goes on');
   await s.api.request(`/api/books/${book.id}/chapters/1/stop`, post());
   await s.idle();
 
@@ -231,7 +248,7 @@ test('the server only listens to its own pages and refuses what it cannot read',
 
 test('services of the reader are added, changed and removed, and nobody is left waiting for one that is gone', async () => {
   const s = await studio(), book = s.library.get(((await (await s.api.request('/api/books', upload(1))).json()) as BookInfo).id) as BookInfo;
-  let now: Settings = { provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] };
+  let now: Settings = { provider: 'none', model: '', effort: 'low', voices: false, ahead: false, context: null, custom: [] };
   const recorder = { voices: [], speaks: () => false, record: async () => null };
   const api = createApi({ library: s.library, producer: new Producer({ library: s.library, recorder, settings: () => now, open: async () => null }), recorder, accounts: s.accounts, keys: s.keys, settings: { get: () => now, set: async value => (now = changeSettings(value, now)) } });
   const add = (value: object) => api.request('/api/providers', { method: 'POST', body: JSON.stringify(value) });
@@ -244,7 +261,7 @@ test('services of the reader are added, changed and removed, and nobody is left 
   await add({ id, name: 'Mío', url: 'http://127.0.0.1:9', model: 'otro' });
   assert.deepEqual(now.custom, [{ id, name: 'Mío', url: 'http://127.0.0.1:9/v1', model: 'otro' }]);
 
-  await api.request('/api/settings', { method: 'PUT', body: JSON.stringify({ provider: id, custom: [] }) });
+  await api.request('/api/settings', { method: 'PUT', body: JSON.stringify({ provider: id, context: null, custom: [] }) });
   assert.deepEqual([now.provider, now.custom.length], [id, 1], 'the settings page does not touch the list');
   await api.request(`/api/books/${book.id}`, { method: 'PATCH', body: JSON.stringify({ director: { provider: id } }) });
   assert.equal(book.director?.provider, id);
@@ -260,14 +277,14 @@ const load = async (s: Awaited<ReturnType<typeof studio>>, chapters?: number, pa
 test('as many chapters as asked for, in order, and each book with its own AI', async () => {
   const asked: string[] = [];
   const s = await studio();
-  const producer = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), open: async ({ provider, model, effort }) => { asked.push(`${provider}/${model}/${effort}`); return scripted(answer); } });
-  const api = createApi({ library: s.library, producer, accounts: s.accounts, keys: s.keys, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: { get: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), set: async () => { throw new Error('no'); } } });
+  const producer = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, context: null, custom: [] }), open: async ({ provider, model, effort }) => { asked.push(`${provider}/${model}/${effort}`); return scripted(answer); } });
+  const api = createApi({ library: s.library, producer, accounts: s.accounts, keys: s.keys, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: { get: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, context: null, custom: [] }), set: async () => { throw new Error('no'); } } });
   const idle = async (): Promise<void> => { while (producer.busy) await new Promise(resolve => setTimeout(resolve, 5)); };
   const book = await load(s, 5), other = await load(s, 1), status = (): string[] => book.chapters.map(c => c.status);
   const patch = (director: unknown) => api.request(`/api/books/${book.id}`, { method: 'PATCH', body: JSON.stringify({ director }) });
 
   await patch({ provider: 'claude-cli', model: 'opus', effort: 'high' });
-  assert.deepEqual(book.director, { provider: 'claude-cli', model: 'opus', effort: 'high' });
+  assert.deepEqual(book.director, { provider: 'claude-cli', model: 'opus', effort: 'high', context: null });
   producer.direct(book, 1);
   await idle();
   await api.request(`/api/books/${book.id}/direct`, post({ count: 2 }));
@@ -278,9 +295,9 @@ test('as many chapters as asked for, in order, and each book with its own AI', a
   assert.deepEqual(asked, ['claude-cli/opus/high', 'claude-cli/opus/high', 'claude-cli/opus/high', 'none//low']);
 
   await patch({ provider: 'claude-api' });
-  assert.deepEqual(book.director, { provider: 'claude-api', model: '', effort: 'high' }, 'the model of one provider means nothing to another');
+  assert.deepEqual(book.director, { provider: 'claude-api', model: '', effort: 'high', context: null }, 'the model of one provider means nothing to another');
   await patch({ provider: 'nadie', effort: 7 });
-  assert.deepEqual(book.director, { provider: 'claude-api', model: '', effort: 'high' });
+  assert.deepEqual(book.director, { provider: 'claude-api', model: '', effort: 'high', context: null });
   await patch(null);
   assert.equal(book.director, null);
 
@@ -294,9 +311,9 @@ test('as many chapters as asked for, in order, and each book with its own AI', a
 
 test('when an AI fails, only what was waiting for it stops', async () => {
   const s = await studio(async () => scripted(answer));
-  const producer = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'lmstudio', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), open: async ({ provider }) => { if (provider === 'lmstudio') throw new ModelError('setup', 'Cerrado.'); return scripted(answer); } });
+  const producer = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'lmstudio', model: '', effort: 'low', voices: false, ahead: false, context: null, custom: [] }), open: async ({ provider }) => { if (provider === 'lmstudio') throw new ModelError('setup', 'Cerrado.'); return scripted(answer); } });
   const [a, b] = [await load(s, 3), await load(s, 2)];
-  b.director = { provider: 'claude-cli', model: '', effort: 'low' };
+  b.director = { provider: 'claude-cli', model: '', effort: 'low', context: null };
   a.chapters[1].status = 'error';
   a.chapters[1].error = 'Se quedó a medias.';
   producer.directNext(a, 3);
@@ -361,7 +378,7 @@ test('looking for chapters can be stopped, and needs an AI', async () => {
   await s.api.request(`/api/books/${book.id}/stop`, post());
   await s.idle();
   assert.deepEqual(book.index, { from: 'headings', edition: 0 });
-  const none = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), open: async () => null });
+  const none = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, context: null, custom: [] }), open: async () => null });
   await none.index(book);
   assert.match(book.index.error ?? '', /Hace falta una IA/);
 

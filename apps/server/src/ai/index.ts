@@ -1,6 +1,6 @@
 /** Chooses the model that directs, and tells which ones could. */
 import { nearestEffort, PROVIDERS, type CustomProvider, type ProviderId, type ProviderStatus, type Settings } from '@nv/core';
-import { env, keyName, keyOf, LMSTUDIO_URL, readEnv, written } from '../config.ts';
+import { env, FOR_MEMBERS, HOUSE, keyName, keyOf, LMSTUDIO_URL, readEnv, type Keyring } from '../config.ts';
 import { ChatModel } from './chat.ts';
 import { claudeAccepts, CLAUDE_MODELS, ClaudeApi, identity } from './claude-api.ts';
 import { CLI_MODELS, ClaudeCli, findClaude } from './claude-cli.ts';
@@ -8,7 +8,7 @@ import { CodexCli, codexModels, findCodex } from './codex-cli.ts';
 import { findAntigravity, findGemini, GEMINI_MODELS, GeminiCli } from './gemini-cli.ts';
 import { findGrok, GROK_MODELS, GrokCli } from './grok-cli.ts';
 import { ModelError, type Model } from './model.ts';
-import { OPENROUTER_MODELS, OPENROUTER_URL, routerAccepts, routerEfforts } from './openrouter.ts';
+import { OPENROUTER_MODELS, OPENROUTER_URL, routerAccepts, routerEfforts, routerModels } from './openrouter.ts';
 
 export { Agents } from './agent.ts';
 export { ModelError, type Answer, type Model, type Question } from './model.ts';
@@ -68,15 +68,16 @@ async function serviceModels({ id, url }: CustomProvider, key = env(keyOf(id))):
 }
 
 /** Null means directing without AI. */
-export async function openModel(settings: Settings): Promise<Model | null> {
+export async function openModel(settings: Settings, keys: Keyring = HOUSE): Promise<Model | null> {
   const { provider, model, effort } = settings;
+  if (!keys.house && !FOR_MEMBERS.includes(provider)) throw new ModelError('setup', 'Esa IA solo la puede usar quien administra la aplicación. Elige otra.');
   const own = settings.custom.find(p => p.id === provider);
   const maxTokens = Number(env('AI_MAX_TOKENS')) || 16_000;
   if (own) {
     const key = env(keyOf(own.id)), name = model || own.model, list = await serviceModels(own);
     const found = Array.isArray(list) ? list.find(m => m.id === name) : undefined, context = found?.context_length ?? found?.max_model_len ?? 0;
     // Without a key it is a server at home, and those run small models.
-    return new ChatModel({ service: own.name, url: own.url, key, model: name, small: context ? context < ROOMY : !key, maxTokens, effort: { level: effort, as: 'reasoning_effort' } });
+    return new ChatModel({ service: own.name, url: own.url, key, model: name, small: context ? context < ROOMY : !key, room: context || undefined, maxTokens, effort: { level: effort, as: 'reasoning_effort' } });
   }
   switch (provider) {
     case 'none':
@@ -93,14 +94,14 @@ export async function openModel(settings: Settings): Promise<Model | null> {
     case 'grok':
       return new GrokCli(model, effort);
     case 'claude-api':
-      if (!(await identity())) throw new ModelError('setup', 'La API de Claude pide una clave. Escríbela en Ajustes, o entra con «ant auth login».');
-      return new ClaudeApi(model, effort);
+      if (!(keys.house ? await identity() : keys.get('ANTHROPIC_API_KEY'))) throw new ModelError('setup', `La API de Claude pide una clave. Escríbela en Ajustes${keys.house ? ', o entra con «ant auth login»' : ''}.`);
+      return new ClaudeApi(model, effort, keys);
     case 'openrouter': {
-      const key = env('OPENROUTER_API_KEY');
+      const key = keys.get('OPENROUTER_API_KEY');
       if (!key) throw new ModelError('setup', 'Falta la clave de OpenRouter. Escríbela en Ajustes.');
-      const name = model || OPENROUTER_MODELS[0], level = nearestEffort(effort, (await routerEfforts())[name]);
+      const name = model || OPENROUTER_MODELS[0], { efforts, rooms } = await routerModels(), level = nearestEffort(effort, efforts[name]);
       // OpenRouter asks for enough credit to pay the whole limit, even if the answer is short.
-      return new ChatModel({ service: 'OpenRouter', url: OPENROUTER_URL, key, model: name, small: false, maxTokens: Math.min(Math.max(maxTokens, 16_000), 32_000), effort: level ? { level, as: 'reasoning' } : undefined });
+      return new ChatModel({ service: 'OpenRouter', url: OPENROUTER_URL, key, model: name, small: false, room: rooms[name], maxTokens: Math.min(Math.max(maxTokens, 16_000), 32_000), effort: level ? { level, as: 'reasoning' } : undefined });
     }
     case 'lmstudio': {
       const key = env(LOCAL_KEY), models = await localModels();
@@ -110,7 +111,7 @@ export async function openModel(settings: Settings): Promise<Model | null> {
       if (!chosen && !model) throw new ModelError('setup', 'LM Studio está abierto, pero no tiene ningún modelo.');
       const context = chosen?.loaded_context_length ?? chosen?.max_context_length ?? 0;
       if (chosen && context && context < TIGHT) throw new ModelError('setup', `LM Studio tiene «${chosen.id}» con un contexto de ${context.toLocaleString('es')} tokens y hacen falta al menos ${TIGHT.toLocaleString('es')}. Vuelve a cargarlo con 16.000 o más.`);
-      return new ChatModel({ service: 'LM Studio', url: `${LMSTUDIO_URL}/v1`, key, home: true, model: chosen?.id ?? model, small: context < ROOMY, maxTokens });
+      return new ChatModel({ service: 'LM Studio', url: `${LMSTUDIO_URL}/v1`, key, home: true, model: chosen?.id ?? model, small: context < ROOMY, room: context || undefined, maxTokens });
     }
     default:
       throw new ModelError('setup', 'El proveedor que dirigía ya no existe. Elige otra IA.');
@@ -118,9 +119,9 @@ export async function openModel(settings: Settings): Promise<Model | null> {
 }
 
 /** Whether it has a key, for those that work with one. */
-function keyState(id: ProviderId): ProviderStatus['key'] {
+function keyState(id: ProviderId, keys = HOUSE): ProviderStatus['key'] {
   const name = keyName(id);
-  return name ? { from: written.has(name) ? 'page' : env(name) ? 'file' : null } : undefined;
+  return name ? { from: keys.from(name) } : undefined;
 }
 
 /** False only when the service says that this key is not good: it may be closed now, and answer later. */
@@ -139,7 +140,23 @@ async function surveyCustom(own: CustomProvider): Promise<ProviderStatus> {
   return { id: own.id, label: own.name, hint: own.url, effort: true, ready: list !== null && !refused, detail, models: [own.model, ...others], key: keyState(own.id) };
 }
 
-export async function surveyProviders(custom: readonly CustomProvider[] = []): Promise<ProviderStatus[]> {
+/** Those of someone who does not run the application. Nothing of this computer is told, nor asked for. */
+async function surveyForMember(keys: Keyring): Promise<ProviderStatus[]> {
+  const row = (id: 'openrouter' | 'claude-api', hint: string, models: string[]): ProviderStatus => {
+    const key = keyState(id, keys), ready = Boolean(key?.from);
+    return { id, ...PROVIDERS[id], hint, ready, detail: ready ? 'Clave configurada' : NO_KEY, models, key };
+  };
+  const router = row('openrouter', PROVIDERS.openrouter.hint, OPENROUTER_MODELS);
+  return [
+    { ...router, efforts: router.ready ? await routerEfforts() : undefined },
+    { id: 'agent', ...PROVIDERS.agent, ready: true, detail: 'Siempre disponible', models: [] },
+    row('claude-api', 'Usa tu cuenta de la API de Anthropic, con tu clave', CLAUDE_MODELS),
+    { id: 'none', ...PROVIDERS.none, ready: true, detail: 'Siempre disponible', models: [] },
+  ];
+}
+
+export async function surveyProviders(custom: readonly CustomProvider[] = [], keys = HOUSE): Promise<ProviderStatus[]> {
+  if (!keys.house) return surveyForMember(keys);
   readEnv();
   const routerKey = Boolean(env('OPENROUTER_API_KEY'));
   const [local, claude, chatgpt, efforts, ...own] = await Promise.all([localModels(), identity(), codexModels(), routerKey ? routerEfforts() : undefined, ...custom.map(surveyCustom)]);

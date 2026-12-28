@@ -10,10 +10,10 @@ const PASSWORD = 'una frase de prueba', OTHER = 'otra frase distinta';
 
 test('at home nobody is asked anything until there is a user', async () => {
   const s = await house(), visit = s.visit();
-  assert.deepEqual((await visit('GET', '/session')).said, { required: false, user: null, users: false });
+  assert.deepEqual((await visit('GET', '/session')).said, { required: false, user: null, users: false, admin: true, signUp: false });
   assert.equal((await visit('GET', '/books')).status, 200);
   await s.accounts.set('ana', PASSWORD);
-  assert.deepEqual((await visit('GET', '/session')).said, { required: true, user: null, users: true });
+  assert.deepEqual((await visit('GET', '/session')).said, { required: true, user: null, users: true, admin: false, signUp: false });
   assert.equal((await visit('GET', '/books')).status, 401);
 });
 
@@ -22,7 +22,15 @@ test('without a session there is nothing to see or to do, whatever the address',
   await s.accounts.set('ana', PASSWORD);
   const routes = s.api.routes.filter(r => r.method !== 'ALL' && r.path !== '/api/session');
   assert.ok(routes.length > 20);
-  for (const { method, path } of routes) assert.equal((await visit(method, path.slice(4).replace(/:[a-z]+(?:\{[^}]*\})?/g, '0'))).status, 401, `${method} ${path}`);
+  // What can be public answers the same for a book that is private and for one that does not exist.
+  const outside = ['GET /api/public 200', 'POST /api/accounts 403', ...['', '/versions', '/cover', '/audio/:file', '/chapters/:n'].map(end => `GET /api/books/:id${end} 404`)];
+  const mine = await s.library.addLines({ title: 'Mío', author: '', language: 'es', index: 'none', chapters: [{ title: 'Uno', lines: [{ kind: 'n', text: 'Secreto.' }] }] }, 'text', undefined, 'ana');
+  for (const id of ['0', mine.id]) for (const { method, path } of routes) {
+    const expected = Number(outside.find(line => line.startsWith(`${method} ${path} `))?.split(' ')[2] ?? 401);
+    const { status, said } = await visit(method, path.slice(4).replace(':id', id).replace(/:[a-z]+(?:\{[^}]*\})?/g, '0'), path === '/api/accounts' ? { name: 'eva', password: PASSWORD } : undefined);
+    assert.equal(status, expected, `${method} ${path}`);
+    if (status === 200) assert.deepEqual(said, []);
+  }
   for (const url of ['/Session', '/session/', '//session', '/session/../books', '/nada']) assert.equal((await visit('GET', url)).status, 401, url);
 });
 
@@ -34,7 +42,7 @@ test('coming in, staying after a restart, and leaving', async () => {
   for (const odd of [{}, { name: ['Ana'], password: { length: 9 } }, null, 'x'.repeat(5000)]) assert.equal((await s.visit()('POST', '/session', odd)).status, 400);
 
   const right = await visit('POST', '/session', { name: ' ana ', password: PASSWORD });
-  assert.deepEqual([right.status, right.said], [200, { required: true, user: 'Ana', users: true }]);
+  assert.deepEqual([right.status, right.said], [200, { required: true, user: 'Ana', users: true, admin: true, signUp: false }]);
   assert.match(right.cookie, /^nv-session=[\w-]{43}; Max-Age=5184000; Path=\/; HttpOnly; SameSite=Strict$/);
   assert.equal((await visit('GET', '/books')).status, 200);
   assert.equal((await s.visit({ cookie: `${jar.cookie}x` })('GET', '/books')).status, 401);
@@ -81,7 +89,7 @@ test('the command adds and removes users while the application is running, and n
   assert.match(run(['eva luna'], `${PASSWORD}\r\n`).words, /Usuario «eva luna» creado/);
   assert.equal((await visit('GET', '/books')).status, 401);
   assert.equal((await visit('POST', '/session', { name: 'Eva Luna', password: PASSWORD })).status, 200);
-  assert.match(run([]).words, /Pueden entrar: eva luna\./);
+  assert.match(run([]).words, /Pueden entrar: eva luna \(administra\)\./);
   assert.deepEqual([run(['x'], 'corta').status, run(['<b>'], PASSWORD).status, run(['--remove', 'nadie']).status], [1, 1, 1]);
   assert.match(run(['EVA LUNA'], OTHER).words, /cambiada/);
   assert.equal((await visit('GET', '/books')).status, 401);

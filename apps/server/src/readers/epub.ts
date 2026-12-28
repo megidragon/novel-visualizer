@@ -38,9 +38,22 @@ function resolve(base: string, href: string): { path: string; fragment: string }
 
 interface Mark { path: string; fragment: string; title: string; depth: number }
 
+/** A small file can hold a huge one, and it would take all the memory. */
+const LARGEST = 600 * 1024 * 1024;
+
 export function readEpub(bytes: Uint8Array): RawBook {
-  let files: Record<string, Uint8Array>;
-  try { files = unzipSync(bytes, { filter: f => !/\.(?:ttf|otf|woff2?|mp3|mp4|m4a|css|js)$/i.test(f.name) }); } catch { throw new UnreadableBook('El archivo EPUB está dañado y no se puede abrir.'); }
+  let files: Record<string, Uint8Array>, size = 0;
+  try {
+    files = unzipSync(bytes, {
+      filter: ({ name, originalSize }) => {
+        if (/\.(?:ttf|otf|woff2?|mp3|mp4|m4a|css|js)$/i.test(name)) return false;
+        if ((size += originalSize) > LARGEST) throw new Error('Too large.');
+        return true;
+      },
+    });
+  } catch {
+    throw new UnreadableBook(size > LARGEST ? 'Lo que hay dentro del EPUB es demasiado grande.' : 'El archivo EPUB está dañado y no se puede abrir.');
+  }
   const lower = new Map(Object.keys(files).map(k => [k.toLowerCase(), k]));
   const file = (path: string): Uint8Array | undefined => files[path] ?? files[lower.get(path.toLowerCase()) ?? ''];
   if (file('META-INF/rights.xml') || (file('META-INF/encryption.xml') && /content\.opf|xhtml|html/i.test(decode(file('META-INF/encryption.xml')!)))) throw new UnreadableBook('Este EPUB tiene protección anticopia (DRM) y su texto está cifrado.');

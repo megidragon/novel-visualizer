@@ -4,6 +4,7 @@ import type { BookInfo } from '@nv/core';
 import { Agents, ModelError, withoutPrograms } from '../src/ai/index.ts';
 import { epub, prose } from './fixtures.ts';
 import { house } from './house.ts';
+import { novel, town } from './town.ts';
 
 type House = Awaited<ReturnType<typeof house>>;
 
@@ -120,6 +121,53 @@ test('each user has a token that can be seen again, changed and taken away, and 
   await s.accounts.remove('luis');
   await s.accounts.set('luis', PASSWORD);
   assert.deepEqual([(await agent(s, his)('/books')).status, await s.accounts.token('luis')], [401, null], 'who comes later with the same name');
+});
+
+test('an agent works only for whoever its token belongs to, also in their version of the book of another', async () => {
+  const s = await town(), book = await novel(s), at = `/books/${book.id}`, hers = agent(s, (await s.ana('POST', '/token')).said.token), his = agent(s, (await s.luis('POST', '/token')).said.token), boss = agent(s, (await s.admin('POST', '/token')).said.token);
+  await s.ana('PATCH', at, { director: { provider: 'agent' } });
+  assert.deepEqual([(await hers('/books')).json.map((b: { id: string }) => b.id), (await his('/books')).json, (await boss('/books')).json], [[book.id], [], []]);
+  await s.ana('PUT', `${at}/public`, { on: true });
+  for (const other of [his, boss]) for (const [url, body] of [[at], [`${at}/task`], [`${at}/direct`, '{"count":1}'], [`${at}/index`, ''], [`${at}/tasks/x`, '{}']] as const) assert.equal((await other(url, body)).status, 404, 'what is public is only watched');
+
+  const mine = (await s.luis('POST', `${at}/version`)).said as BookInfo, there = `/books/${mine.id}`;
+  await s.luis('PATCH', there, { director: { provider: 'agent' } });
+  assert.deepEqual((await his('/books')).json, [{ id: mine.id, title: 'Faro', author: 'Yo', language: 'es', version: true, agent: true, waiting: false, pending: 3 }]);
+  assert.equal((await hers(there)).status, 404);
+  assert.equal((await his(`${there}/index`, '')).status, 409, 'its chapters are those of the original');
+  assert.equal((await his(`${there}/direct`, '{"chapters":[2]}')).json.waiting, true);
+  assert.equal((await hers(`${at}/task`)).word, 'DONE', 'nobody does the work of another');
+  for (let task = await his(`${there}/task`); task.word === 'TASK'; task = await his(`${there}/task`)) assert.equal((await his(`${there}/tasks/${task.id}`, task.guide === 'book_survey' ? SURVEY : SCENES)).word, 'ACCEPTED');
+  await s.idle();
+  assert.deepEqual([book.chapters[1].status, (await his(there)).json.chapters.map((c: { status: string; versions: number }) => [c.status, c.versions])], ['idle', [['idle', 0], ['ready', 1], ['idle', 0]]]);
+  assert.deepEqual(s.seats, [], 'and no key is used');
+  assert.equal(((await s.nobody('GET', `/books/${mine.id}`)).said as BookInfo).agent, undefined, 'whether an agent comes is only for its reader');
+
+  // The manual only talks about what they can direct.
+  const about = async (visit: typeof s.ana, id: string): Promise<string> => JSON.stringify((await visit('GET', `/manual?book=${id}`)).said);
+  assert.deepEqual([(await about(s.luis, mine.id)).includes(`/books/${mine.id}/task`), (await about(s.luis, book.id)).includes(book.id)], [true, false]);
+  await s.ana('PUT', `${at}/public`, { on: false });
+  assert.deepEqual([(await his('/books')).json, (await his(`${there}/task`)).status], [[], 404], 'its text is not public any more');
+});
+
+test('whoever does not run the application orders a few chapters at a time, and an agent does not fill it either', async () => {
+  const s = await town(), book = await novel(s, 'ana', Array.from({ length: 40 }, (_, i) => i)), at = `/books/${book.id}`, come = agent(s, (await s.ana('POST', '/token')).said.token);
+  await s.ana('PATCH', at, { director: { provider: 'agent' } });
+  assert.equal((await come(`${at}/direct`, '{"count":40}')).status, 202);
+  assert.equal(book.chapters.filter(c => c.status !== 'idle').length, 20);
+  assert.equal((await come(`${at}/direct`, '{"count":1}')).status, 429);
+  await s.ana('POST', `${at}/stop`);
+  assert.deepEqual([book.agent, book.chapters.every(c => c.status === 'idle')], [undefined, true]);
+});
+
+test('an agent can direct a single chapter of a book that another AI directs', async () => {
+  const s = await house(), visit = s.visit(), book = await shelf(s, 'El faro'), come = agent(s, await tokenOf(s)), at = `/books/${book.id}`;
+  await visit('PATCH', at, { director: { provider: 'openrouter' } });
+  await visit('POST', `${at}/chapters/1/direct`, { director: { provider: 'agent' } });
+  assert.deepEqual((await come('/books')).json.map((b: { agent: boolean; waiting: boolean }) => [b.agent, b.waiting]), [[false, true]]);
+  for (let task = await come(`${at}/task`); task.word === 'TASK'; task = await come(`${at}/task`)) await come(`${at}/tasks/${task.id}`, task.guide === 'book_survey' ? SURVEY : SCENES);
+  assert.deepEqual([s.library.get(book.id)?.chapters.map(c => c.status), s.library.get(book.id)?.chapters[1].takes.length, s.library.get(book.id)?.agent], [['idle', 'ready', 'idle'], 1, undefined]);
+  assert.equal((await come(`${at}/direct`, '{"count":1}')).status, 409, 'and not the others');
 });
 
 test('the manual carries the address of this server and the book, and never a token', async () => {
