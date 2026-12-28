@@ -22,6 +22,8 @@ export function createWorldUniforms(): WorldUniforms {
     uNight: { value: 0 },
     uBoil: { value: 0 },
     uBoilSeed: { value: 0 },
+    /** How much of the height of the picture a pixel takes, from -1 to 1. */
+    uFine: { value: 2 / 900 },
     /** Lowest point of whoever is filmed that has to be seen, and how wide a way the grass leaves up to there. */
     uSight: { value: new Vector4(0, 0, 0, 0) },
     // light

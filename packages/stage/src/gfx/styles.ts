@@ -38,6 +38,8 @@ export interface ArtStyle {
   glow?: number;
   /** On paper, light is painted as pigment; how strongly. */
   pigment?: number;
+  /** Strokes of rain, when they are not as thin as drops: how many times wider, and how many of them are drawn. */
+  rain?: readonly [wide: number, share: number];
   transition: TransitionKind;
   paper: string;
   ink: string;
@@ -56,7 +58,7 @@ const define = (id: ArtId, style: Omit<ArtStyle, 'id'>): ArtStyle => ({ id, ...s
 export const STYLES: Record<ArtId, ArtStyle> = {
   /* ---------------------------------------------------------------- */
   ink: define('ink', {
-    pigment: 0.9, shade: [0, 0, 0.1, 0.15], wrap: 0.25, detail: 0.9, smooth: 7, edges: [1.7, 1, 1, 3.5], ao: 0.8, exposure: 1.2, lens: 1.25, transition: 'bleed', paper: '#f2e9d6', ink: '#17171c', accent: '#b02a22',
+    pigment: 0.9, rain: [1.5, 0.7], shade: [0, 0, 0.1, 0.15], wrap: 0.25, detail: 0.9, smooth: 7, edges: [1.7, 1, 1, 3.5], ao: 0.8, exposure: 1.2, lens: 1.25, transition: 'bleed', paper: '#f2e9d6', ink: '#17171c', accent: '#b02a22',
     fragment: /* glsl */ `
 vec3 style(vec2 uv){
   vec2 px = PX(uv); float n1 = fbm(px*.0045), n2 = fbm(px*.021+9.), n3 = fbm(px*.09+3.);
@@ -68,7 +70,7 @@ vec3 style(vec2 uv){
   float a = smoothstep(.30,.385,d+(n2-.5)*.17), rimw = a*(1.-a)*4.; w += rimw*.10*(1.-far);
   w *= .80+.34*n3; w *= mix(1., .82+.3*tooth(px), .8);
   vec4 e = texture(tEdge, uv+wob*.35); float press = smoothstep(.22, .72, fbm(px*.011+20.)); float dry = smoothstep(.36+.2*(1.-press), .6, vnoise(px*vec2(.42,.06)+press*9.));
-  float stroke = max(e.r*(.55+.45*press), max(e.g*.6, e.b*.42))*mix(.6, 1., dry); stroke *= e.a*(sky ? .55 : 1.); if (act) stroke = max(stroke, fine(uv)*.92);
+  float stroke = max(e.r*(.55+.45*press), max(e.g*.6, e.b*.42))*mix(.6, 1., dry); stroke *= e.a*(sky ? .55 : 1.); if (act || sky) stroke = max(stroke, fine(uv)*.92);
   vec3 paper = uPaper*(.965+.05*tooth(px))-fibres(px)*.018; paper *= vignette(uv, .13);
   vec3 hsv = rgb2hsv(s); float warm = smoothstep(.062, .022, min(hsv.x, 1.-hsv.x))*smoothstep(.42, .66, hsv.y)*(1.-far);
   vec3 wash = mix(uInk, saturate3(s, .8)*.72, .20+.55*warm); vec3 c = mix(paper, paper*wash*1.05, clamp(w*(1.+warm*.25), 0., .96)); c = mix(c, paper*uAccent*1.12, warm*.6*(1.-w*.4));
@@ -80,7 +82,7 @@ vec3 style(vec2 uv){
 
   /* ---------------------------------------------------------------- */
   watercolor: define('watercolor', {
-    pigment: 0.8, shade: [0, 0, 0.12, 0.2], wrap: 0.45, detail: 0.55, smooth: 8, edges: [1.05, 1, 0.9, 4], ao: 0.8, exposure: 1.18, transition: 'bleed', paper: '#fbf7ee', ink: '#4a4550',
+    pigment: 0.8, rain: [2.8, 0.4], shade: [0, 0, 0.12, 0.2], wrap: 0.45, detail: 0.55, smooth: 8, edges: [1.05, 1, 0.9, 4], ao: 0.8, exposure: 1.18, transition: 'bleed', paper: '#fbf7ee', ink: '#4a4550',
     fragment: /* glsl */ `
 vec3 style(vec2 uv){
   vec2 px = PX(uv); float n1 = fbm(px*.006), n2 = fbm(px*.03+5.), g = tooth(px*1.3);
@@ -254,7 +256,7 @@ vec3 style(vec2 uv){
 
   /* ---------------------------------------------------------------- */
   oil: define('oil', {
-    pigment: 0.35, shade: [0, 0, 0, 0.6], wrap: 0.12, detail: 0.5, smooth: 9, ao: 1.2, blur: true, transition: 'dissolve', paper: '#d8c49a', ink: '#1d130c',
+    pigment: 0.35, rain: [2.6, 0.26], shade: [0, 0, 0, 0.6], wrap: 0.12, detail: 0.5, smooth: 9, ao: 1.2, blur: true, transition: 'dissolve', paper: '#d8c49a', ink: '#1d130c',
     fragment: /* glsl */ `
 /* Hairs of the brush: noise smeared along the stroke. */
 float bristle(vec2 px, vec2 dir){ float s = 0.; for (int i = -4; i <= 4; i++) s += vnoise((px+dir*float(i)*3.4)*.36); return clamp((s/9.-.5)*2.3+.5, 0., 1.); }
@@ -307,7 +309,7 @@ vec3 style(vec2 uv){
 
   /* ---------------------------------------------------------------- */
   pencil: define('pencil', {
-    pigment: 0.95, shade: [0, 0, 0.1, 0.3], wrap: 0.25, detail: 0.8, ao: 0.9, edges: [1.05, 1, 1, 2.4], fps: 8, exposure: 1.12, transition: 'dissolve', paper: '#f7f3ea', ink: '#39343a',
+    pigment: 0.95, rain: [2.4, 0.5], shade: [0, 0, 0.1, 0.3], wrap: 0.25, detail: 0.8, ao: 0.9, edges: [1.05, 1, 1, 2.4], fps: 8, exposure: 1.12, transition: 'dissolve', paper: '#f7f3ea', ink: '#39343a',
     fragment: PRINT + /* glsl */ `
 float stroke(vec2 px, float ang, float amount, float seed){ float s = sin(ang), c = cos(ang); vec2 q = mat2(c,-s,s,c)*px; float lane = q.x/3.1+(vnoise(q*vec2(.05,.012)+seed)-.5)*2.4; float id = floor(lane); float f = abs(fract(lane)-.5)*2.; float broken = vnoise(vec2(id*7.3+seed, q.y*.021)); float grain = vnoise(px*.95+seed)*.55+vnoise(px*.43)*.45; float w = amount*(.65+.7*broken); return smoothstep(1.-w-.22, 1.-w+.22, 1.-f*.72)*smoothstep(.95-amount*.95, 1.12-amount*.7, grain+.18); }
 vec3 style(vec2 uv){

@@ -5,8 +5,11 @@ import { glowMaterial, type WorldUniforms } from '../gfx/world-material.ts';
 
 const QUAD = new PlaneGeometry(1, 1);
 
-/** Sprites that move by themselves in the vertex shader. `motion` sets p (world), s (size), a (alpha), spin and stretch from `seed` (four random numbers) and `id`. */
-export function swarm(shared: WorldUniforms, count: number, motion: string, shape: string, options: { additive?: boolean; faint?: boolean; uniforms?: Record<string, IUniform>; seed?: string; order?: number } = {}): Mesh<InstancedBufferGeometry, ShaderMaterial> {
+/**
+ * Sprites that move by themselves in the vertex shader. `motion` sets p (world), s (size), a (alpha), spin and stretch from `seed` (four random numbers) and `id`.
+ * `least`: how many pixels wide they are at least, so that they are not lost in a small picture.
+ */
+export function swarm(shared: WorldUniforms, count: number, motion: string, shape: string, options: { additive?: boolean; faint?: boolean; uniforms?: Record<string, IUniform>; seed?: string; order?: number; least?: number } = {}): Mesh<InstancedBufferGeometry, ShaderMaterial> {
   const g = new InstancedBufferGeometry(), r = rng(options.seed ?? 'swarm'), seeds = new Float32Array(count * 4), ids = new Float32Array(count);
   g.setAttribute('position', QUAD.getAttribute('position'));
   g.setAttribute('uv', QUAD.getAttribute('uv'));
@@ -23,13 +26,15 @@ export function swarm(shared: WorldUniforms, count: number, motion: string, shap
     uniforms: { uAt: { value: new Vector3() }, uScale: { value: 1 }, ...options.uniforms },
     vertex: /* glsl */ `
       in vec4 aSeed; in float aId; out vec2 vUv; out vec3 vWorld; out float vA; out vec4 vSeed;
-      uniform float uTime, uLife, uScale; uniform vec3 uAt; ${names}
+      uniform float uTime, uLife, uScale, uFine; uniform vec3 uAt; ${names}
       float h1(float x){ return fract(sin(x*127.1)*43758.5453); }
       vec3 dirOf(vec4 r){ float z = r.x*2.-1., g = r.y*6.2832, k = sqrt(max(0., 1.-z*z)); return vec3(k*cos(g), z, k*sin(g)); }
       void main(){
         vUv = uv; vSeed = aSeed; vec4 seed = aSeed; float id = aId; vec3 p = uAt; float s = .1, a = 1., spin = 0., stretch = 1.; vec3 along = vec3(0.);
         ${motion}
-        vec4 eye_ = viewMatrix*vec4(p, 1.); vec2 q_ = position.xy*s;
+        vec4 eye_ = viewMatrix*vec4(p, 1.);
+        ${options.least ? `float grow_ = max(1., ${options.least.toFixed(2)}*uFine*max(0., -eye_.z)/projectionMatrix[1][1]/max(s, 1e-5)); s *= grow_; if (dot(along, along) > 0.) stretch /= grow_;` : ''}
+        vec2 q_ = position.xy*s;
         if (dot(along, along) > 0.){ vec2 d_ = (viewMatrix*vec4(along, 0.)).xy; float l_ = length(d_); d_ = l_ > 1e-4 ? d_/l_ : vec2(0., 1.); q_.y *= stretch*max(.15, min(1., l_)); q_ = vec2(d_.y, -d_.x)*q_.x+d_*q_.y; }
         else { q_.y *= stretch; float c_ = cos(spin), k_ = sin(spin); q_ = mat2(c_, k_, -k_, c_)*q_; }
         eye_.xy += q_; gl_Position = projectionMatrix*eye_; vA = a; vWorld = p;

@@ -35,6 +35,8 @@ export interface StageOptions {
 
 /** Where something is on screen, in fractions of the picture from the top left. */
 export interface Located { x: number; y: number; top: number; visible: boolean }
+/** Someone from head to feet. */
+export interface Outlined extends Located { feet: number; /** Half of what they take up from side to side. */ half: number }
 
 const NOWHERE = LocationDesign.parse({ id: STUDIO, name: '', land: 'plain', ground: 'sand', backdrop: 'none', layout: 'none' });
 
@@ -206,7 +208,7 @@ export class Stage {
     this.style = style;
     const ink = (hex: string): Color => new Color(hex).convertLinearToSRGB();
     Object.assign(this.composer.look, { paper: ink(style.paper), ink: ink(style.ink), accent: ink(style.accent ?? '#b3322c'), exposure: style.exposure ?? 1 });
-    this.weather.paint(style.pigment ?? 0, Boolean(style.smooth));
+    this.weather.paint(style);
     this.measure();
   }
 
@@ -415,6 +417,11 @@ export class Stage {
     return this.at;
   }
 
+  /** The objects and buildings of the place that a camera can be pointed at. */
+  get things(): string[] {
+    return this.world ? [...this.world.spots.keys()] : [];
+  }
+
   /** Plays one line of the scene, which will last about `span` seconds. */
   beat(index: number, span: number, skipped = false): void {
     const { scene, world } = this;
@@ -439,7 +446,7 @@ export class Stage {
 
     if (beat.fx) {
       const caster = this.find(beat.fx.on) ?? this.find(beat.on) ?? this.find(beat.who), from = this.spot(beat.fx.on ?? beat.on ?? beat.who), other = caster && this.partner(caster);
-      this.effects.play(beat.fx.kind, { world, on: from, towards: other ? this.spot(other.id) : null, color: caster?.design.colors[2] ?? caster?.design.colors[0] ?? '#7fd0ff', seed: `${scene.id}:${i}` });
+      this.effects.play(beat.fx.kind, { world, on: from, towards: other ? this.spot(other.id) : null, color: caster?.design.colors[2] ?? caster?.design.colors[0] ?? '#7fd0ff', seed: beat.take ?? `${scene.id}:${i}` });
     }
 
     if (!cut) this.operator.linger(span);
@@ -497,7 +504,7 @@ export class Stage {
     const on = this.find(beat.on) ?? null, spot = on ? undefined : this.world!.spots.get(beat.on ?? '');
     // Whoever has the picture has already turned.
     const facing = !on ? 0 : on === this.star && !on.moving ? on.looking() : on.facing(this.sight(on));
-    return frame({ shot, move: beat.move, on, facing, thing: spot ? { at: spot.at, size: spot.size } : null, partner: on ? this.partner(on) : null, cast: this.cast, world: this.world!, lens: this.style.lens ?? 1, aspect: this.camera.aspect, span, seed: `${this.scene!.id}:${i}` });
+    return frame({ shot, move: beat.move, on, facing, thing: spot ? { at: spot.at, size: spot.size } : null, partner: on ? this.partner(on) : null, cast: this.cast, world: this.world!, lens: this.style.lens ?? 1, aspect: this.camera.aspect, span, seed: beat.take ?? `${this.scene!.id}:${i}` });
   }
 
   private act(beat: Beat, instant: boolean, already?: string): void {
@@ -531,7 +538,7 @@ export class Stage {
       actor.heading = beat.shot === 'behind' && actor.id === beat.on ? 176 : null;
       if (actor.heading !== null) this.gazes.set(actor, new Vector3(actor.group.position.x * 1.4, actor.height * 1.2, -60));
       else if (beat.kind === 't' && actor === talker) this.gazes.set(actor, null);
-      else if (actor === focus) this.gazes.set(actor, (previous && previous !== actor ? previous : null) ?? this.partner(actor));
+      else if (actor === focus) this.gazes.set(actor, this.chosen(actor) ?? (previous && previous !== actor ? previous : null) ?? this.partner(actor));
       else this.gazes.set(actor, focus ?? this.partner(actor));
     }
   }
@@ -540,9 +547,16 @@ export class Stage {
     return id ? this.cast.find(a => a.id === id) : undefined;
   }
 
-  /** Whoever this character is dealing with: the last other speaker, or the nearest person. */
+  /** Who the direction says that shares the picture with this character. */
+  private chosen(actor: Actor): Actor | undefined {
+    const beat = this.scene?.beats[this.at], other = beat?.on === actor.id ? this.find(beat.with) : undefined;
+    return other === actor ? undefined : other;
+  }
+
+  /** Whoever this character is dealing with: the one that was chosen, the last other speaker, or the nearest person. */
   private partner(actor: Actor): Actor | null {
-    const beats = this.scene?.beats ?? [];
+    const beats = this.scene?.beats ?? [], chosen = this.chosen(actor);
+    if (chosen) return chosen;
     for (let i = this.at; i >= Math.max(0, this.at - 6); i--) {
       const who = beats[i]?.who, other = who && who !== actor.id ? this.find(who) : undefined;
       if (other) return other;
@@ -576,6 +590,27 @@ export class Stage {
     return { x: p.x * 0.5 + 0.5, y: 0.5 - p.y * 0.5, top: 0.5 - t.y * 0.5, visible: p.z < 1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.1 };
   }
 
+  /** The same down to their feet, for whoever wants to point at them. */
+  outline(id: string): Outlined | null {
+    const actor = this.find(id), head = this.locate(id);
+    if (!actor || !head) return null;
+    const { camera } = this, chest = actor.anchor('chest', new Vector3()), side = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(clamp(actor.puppet.girth * 0.6, 0.18, 1.2)).add(chest);
+    const feet = actor.group.position.clone(), below = feet.clone().applyMatrix4(camera.matrixWorldInverse).z > -camera.near;
+    return { ...head, feet: below ? 1.2 : 0.5 - feet.project(camera).y * 0.5, half: Math.abs(side.project(camera).x - chest.project(camera).x) * 0.5 };
+  }
+
+  /** The places where one can stand, as they fall on the picture. */
+  marks(): { id: StageMarkId; x: number; y: number; visible: boolean }[] {
+    const { world, camera } = this;
+    if (!world) return [];
+    camera.updateMatrixWorld();
+    return (Object.keys(world.marks) as StageMarkId[]).map(id => {
+      const at = world.marks[id].at.clone(), behind = at.clone().applyMatrix4(camera.matrixWorldInverse).z > -camera.near;
+      at.project(camera);
+      return { id, x: at.x * 0.5 + 0.5, y: 0.5 - at.y * 0.5, visible: !behind && Math.abs(at.x) < 1 && Math.abs(at.y) < 1 };
+    });
+  }
+
   /* ---------------------------------------------------------------- */
   /* Time                                                              */
   /* ---------------------------------------------------------------- */
@@ -592,6 +627,7 @@ export class Stage {
     if (this.canvas.width !== w || this.canvas.height !== h) this.renderer.setSize(w, h, false);
     this.canvas.style.imageRendering = style.lines ? 'pixelated' : 'auto';
     this.composer.setSize(w, h);
+    this.shared.uFine.value = 2 / h;
     this.camera.aspect = width / height;
   }
 
@@ -616,6 +652,11 @@ export class Stage {
   stop(): void {
     cancelAnimationFrame(this.loop);
     this.loop = 0;
+  }
+
+  /** The page is busy with something else: a late frame is no reason to give up sharpness. */
+  excuse(): void {
+    this.pace.excuse();
   }
 
   private light(scene: Scene): void {

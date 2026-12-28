@@ -36,7 +36,31 @@ test('fewer pixels are not kept when they do not help', () => {
   assert.equal(pace.quality, 1);
 });
 
-test('time spent in another tab does not count', () => {
+test('whoever was only busy for a while gets every pixel back', () => {
+  const pace = new Pace();
+  run(pace, 6, q => 0.09 * q * q);
+  assert.ok(pace.quality < 1);
+  run(pace, 20, () => 1 / 60);
+  assert.equal(pace.quality, 1);
+});
+
+test('what turned out to be too many pixels is tried less and less', () => {
+  const pace = new Pace(), seen: number[] = [];
+  run(pace, 900, q => { if (seen.at(-1) !== q) seen.push(q); return Math.max(1 / 60, 0.045 * q * q); });
+  assert.ok(seen.length < 16, seen.join(' '));
+  assert.ok(0.045 * pace.quality ** 2 <= 1 / 38);
+});
+
+test('what the page was doing meanwhile does not count', () => {
+  const pace = new Pace();
+  // Painting pictures in between, one after another.
+  for (let i = 0; i < 90; i++) { run(pace, 0.18, () => 0.09); pace.excuse(); }
+  assert.equal(pace.quality, 1);
+  run(pace, 20, () => 1 / 60);
+  assert.equal(pace.quality, 1);
+});
+
+test('nor does time spent in another tab', () => {
   const pace = new Pace();
   run(pace, 200, (_q, i) => (i % 5 === 0 ? 8 : 1 / 60));
   assert.equal(pace.quality, 1);
