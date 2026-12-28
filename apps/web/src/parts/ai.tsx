@@ -1,8 +1,9 @@
 /** Choosing who directs: the same fields for the whole application and for one book. */
-import { EFFORTS, nearestEffort, type Director, type Effort, type ProviderStatus } from '@nv/core';
+import { EFFORTS, MOST_CONTEXT, nearestEffort, type Context, type Director, type Effort, type ProviderStatus } from '@nv/core';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { saveKey } from '../store.ts';
 import { Button, Select } from './controls.tsx';
+import { roughly, weight } from './weight.ts';
 
 const LEVELS: Record<Effort, string> = { low: 'Bajo: más rápido y barato', medium: 'Medio', high: 'Alto: piensa más cada escena' };
 
@@ -16,6 +17,66 @@ export function ModelFields({ director, status, onChange }: { director: Director
       <ModelName key={`${director.provider}/${director.model}`} value={director.model} models={status.models} usual={director.provider === 'lmstudio' ? 'El que esté cargado' : status.models[0] ? `El habitual: ${status.models[0]}` : 'El habitual de ese programa'} onChange={model => onChange({ model })} />
       {effort && <Select label="Esfuerzo" value={effort} options={has.map(id => ({ id, label: LEVELS[id] }))} onChange={effort => onChange({ effort })} />}
     </>
+  );
+}
+
+const CONTEXTS = [
+  { id: 'least', label: 'Lo justo: fichas y la última escena', context: null },
+  { id: 'chapter', label: 'El capítulo entero y un resumen de lo anterior', context: { before: 0, after: 0 } },
+  { id: 'near', label: 'Además, 2 capítulos antes y 1 después', context: { before: 2, after: 1 } },
+  { id: 'wide', label: 'Además, 10 capítulos antes y 3 después', context: { before: 10, after: 3 } },
+] as const;
+type ContextId = (typeof CONTEXTS)[number]['id'] | 'own';
+
+/**
+ * How much of the story goes with each chapter, so that whoever directs it knows what has happened and what is
+ * coming. `chapter` is the one to count with, by the words that each one has.
+ */
+export function ContextFields({ value, chapter, small = false, onChange }: { value: Context | null; chapter?: { n: number; words: readonly number[] }; small?: boolean; onChange: (context: Context | null) => void }): ReactNode {
+  const same = (a: Context | null, b: Context | null): boolean => a?.before === b?.before && a?.after === b?.after;
+  // The numbers that someone has written stay in sight, even when they are those of one of the others.
+  const [typed, setTyped] = useState<Context | null>(null), known = CONTEXTS.find(({ context }) => same(context, value)), own = value !== null && (!known || same(typed, value));
+  const write = (context: Context): void => {
+    setTyped(context);
+    onChange(context);
+  };
+  const choose = (id: ContextId): void => {
+    if (id === 'own') return write(value ?? { before: 1, after: 0 });
+    setTyped(null);
+    onChange(CONTEXTS.find(c => c.id === id)!.context);
+  };
+  const more = value && chapter ? weight(chapter.words, chapter.n, value, small) : 0;
+  return (
+    <div className="context">
+      <Select<ContextId> label="Contexto de la historia" value={own ? 'own' : known!.id} options={[...CONTEXTS, { id: 'own' as const, label: 'A medida' }]} onChange={choose} />
+      {own && (
+        <div className="context-own">
+          <Amount label="Capítulos enteros antes" value={value.before} most={MOST_CONTEXT.before} onChange={before => write({ ...value, before })} />
+          <Amount label="Y después" value={value.after} most={MOST_CONTEXT.after} onChange={after => write({ ...value, after })} />
+        </div>
+      )}
+      <p className="hint">
+        {value ? 'Con más contexto entiende mejor quién es quién y qué pasa, pero gasta más. Lo que no quepa en el modelo se queda fuera.' : 'No sabe qué pasó antes ni qué viene después. Es lo que menos gasta.'}
+        {more > 0 && chapter && ` Para el capítulo ${chapter.n + 1} son unos ${roughly(more)} tokens más de lectura.`}
+      </p>
+    </div>
+  );
+}
+
+/** Saved when it is left, like the model. */
+function Amount({ label, value, most, onChange }: { label: string; value: number; most: number; onChange: (value: number) => void }): ReactNode {
+  const [text, setText] = useState(String(value)), [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    setText(String(value));
+  }
+  const leave = (): void => {
+    const number = Math.min(most, Math.max(0, Math.round(Number(text)) || 0));
+    setText(String(number));
+    if (number !== value) onChange(number);
+  };
+  return (
+    <label className="field"><span>{label}</span><input type="number" inputMode="numeric" min={0} max={most} value={text} onChange={e => setText(e.target.value)} onBlur={leave} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); leave(); } }} /></label>
   );
 }
 

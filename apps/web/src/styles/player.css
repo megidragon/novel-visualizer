@@ -59,6 +59,8 @@
 .player-back:hover { background: #fff2; }
 .player-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.95rem; }
 .player-where em { margin-left: 0.8em; font-style: normal; opacity: 0.8; }
+.player-version { width: auto; max-width: min(15em, 46vw); height: 40px; border-radius: 6px; background-color: #15151bcc; box-shadow: none; font-weight: 600; background-position: right 17px top 17px, right 11px top 17px; }
+.player-where + .player-version { flex: none; }
 .player-bottom { bottom: 0; padding: 34px 18px 10px; background: linear-gradient(#0000, #000b 62%); }
 .player-idle .player-top { opacity: 0; translate: 0 -12px; }
 .player-idle .player-bottom { opacity: 0; translate: 0 12px; }

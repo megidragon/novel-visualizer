@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { TopBar } from '../App.tsx';
 import { SKINS, skinVars } from '../look/skins.ts';
 import { TokenField } from '../parts/agent.tsx';
-import { KeyField, ModelFields } from '../parts/ai.tsx';
+import { ContextFields, KeyField, ModelFields } from '../parts/ai.tsx';
 import { Button, Progress, Switch } from '../parts/controls.tsx';
 import { api } from '../api.ts';
 import { attempt, come, refreshState, removeProvider, saveProvider, saveSettings, say, useStore } from '../store.ts';
@@ -12,7 +12,7 @@ const LANGUAGE = new Intl.DisplayNames('es', { type: 'language' });
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function SettingsPage(): ReactNode {
-  const app = useStore(s => s.app), [checking, setChecking] = useState(false), [form, setForm] = useState<CustomProvider | 'new' | null>(null);
+  const app = useStore(s => s.app), admin = useStore(s => s.session?.admin ?? false), [checking, setChecking] = useState(false), [form, setForm] = useState<CustomProvider | 'new' | null>(null);
   useEffect(() => void refreshState(), []);
   const check = async (): Promise<void> => {
     setChecking(true);
@@ -39,11 +39,11 @@ export function SettingsPage(): ReactNode {
               </label>
             ))}
           </div>
-          {!form && <div className="fields"><ModelFields director={settings} status={current} onChange={change => void saveSettings(change)} /></div>}
+          {!form && <div className="fields"><ModelFields director={settings} status={current} onChange={change => void saveSettings(change)} />{settings.provider !== 'none' && <ContextFields value={settings.context} onChange={context => void saveSettings({ context })} />}</div>}
           {!form && <KeyField key={settings.provider} status={current} />}
           {form ? <OwnProvider key={form === 'new' ? form : form.id} value={form === 'new' ? null : form} onClose={() => setForm(null)} /> : (
             <div className="row">
-              <Button icon="plus" onClick={() => setForm('new')}>Añadir un proveedor</Button>
+              {admin && <Button icon="plus" onClick={() => setForm('new')}>Añadir un proveedor</Button>}
               <Button disabled={checking} onClick={() => void check()}>{checking ? 'Comprobando…' : 'Volver a comprobar'}</Button>
               {own && <Button kind="quiet" icon="tune" onClick={() => setForm(own)}>Cambiar {own.name}</Button>}
               {own && <Button kind="quiet" icon="trash" onClick={() => { if (confirm(`¿Quitar «${own.name}»? Los libros que lo usan pasarán a la IA de Ajustes.`)) void removeProvider(own.id); }}>Quitarlo</Button>}
@@ -69,12 +69,29 @@ export function SettingsPage(): ReactNode {
           {voices.length ? (
             <ul className="voices">{voices.map(v => <li key={v.name}><b>{capital(LANGUAGE.of(v.language) ?? v.language)}:</b> {v.name}, {v.speakers === 1 ? 'un timbre' : `${v.speakers} timbres`}</li>)}</ul>
           ) : <p>No hay ninguna.</p>}
-          <p className="hint">Para añadir más, deja cualquier voz de Piper (el <code>.onnx</code> y su <code>.onnx.json</code>) en la carpeta <code>models</code> y reinicia la aplicación. Cuantos más timbres, más variado será el reparto.</p>
+          {admin && <p className="hint">Para añadir más, deja cualquier voz de Piper (el <code>.onnx</code> y su <code>.onnx.json</code>) en la carpeta <code>models</code> y reinicia la aplicación. Cuantos más timbres, más variado será el reparto.</p>}
         </section>
 
+        <SignUp />
         <Account />
       </main>
     </div>
+  );
+}
+
+/** Whoever runs the application decides whether others can come in by themselves. */
+function SignUp(): ReactNode {
+  const session = useStore(s => s.session);
+  if (!session?.user || !session.admin) return null;
+  return (
+    <section>
+      <h2>Quién puede entrar</h2>
+      <Switch
+        label="Cualquiera puede crear una cuenta" checked={session.signUp} onChange={open => void attempt(api.setSignUp(open)).then(now => now && come(now))}
+        hint="Hace falta para que otros añadan sus versiones. Cada cuenta tiene sus libros, y usa su propia clave de IA o su propio agente: nadie gasta lo tuyo."
+      />
+      <p className="hint">Para ver los libros publicados no hace falta cuenta. También puedes crear tú los usuarios con <code>npm run user -- nombre</code> en la terminal del servidor.</p>
+    </section>
   );
 }
 

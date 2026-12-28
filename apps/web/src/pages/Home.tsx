@@ -11,16 +11,22 @@ import { Cover } from '../parts/Cover.tsx';
 import { StylePicker } from '../parts/StylePicker.tsx';
 import { telling } from '../parts/telling.ts';
 import { Title } from '../parts/Title.tsx';
-import { attempt, bookmarks, receive, useBook, useStore } from '../store.ts';
+import { attempt, bookmarks, readChapter, receive, useBook, useStore } from '../store.ts';
 import { easel, live, useStage } from '../theatre.ts';
+import { sourceOf } from '../versions.ts';
 
 export function Home(): ReactNode {
   const books = useStore(s => s.books), [query, setQuery] = useSearchParams();
   const wanted = query.get('libro') ?? bookmarks.last();
-  const front = books?.find(b => b.id === wanted) ?? books?.find(b => b.scenes > 0) ?? books?.[0];
+  const front = books?.find(b => b.id === wanted) ?? books?.find(b => sourceOf(b) === wanted) ?? books?.find(b => b.scenes > 0) ?? books?.[0];
   if (!books) return <div className="home home-empty"><Progress label="Abriendo la biblioteca" /></div>;
   if (!front) return <Empty />;
-  return <Front key={front.id} summary={front} books={books} choose={id => setQuery({ libro: id }, { replace: true })} />;
+  return (
+    <Front
+      key={front.id} summary={front} page={`/libro/${front.id}`} note={front.of && `Tu versión del libro que publicó ${front.of.owner ?? 'otra persona'}.`}
+      shelf={<Shelf label="Tus libros" books={books} front={front.id} choose={id => setQuery({ libro: id }, { replace: true })}><AddBook /></Shelf>}
+    />
+  );
 }
 
 function Empty(): ReactNode {
@@ -41,14 +47,14 @@ function Empty(): ReactNode {
 /** The scenes that can be shown behind the title, starting where the reader left off. */
 function useScenery(book: BookInfo | null | undefined): Scene[] {
   const [scenes, setScenes] = useState<Scene[]>([]);
-  const done = book?.chapters.flatMap((c, i) => (c.scenes.length ? [i] : [])) ?? [], id = book?.id, key = done.join();
+  const done = book?.chapters.flatMap((c, i) => (c.scenes.length ? [i] : [])) ?? [], id = book?.id, source = book ? sourceOf(book) : '', key = done.join();
   useEffect(() => {
     if (!id || !done.length) return;
     let here = true;
-    const mark = bookmarks.get(id), first = mark && done.includes(mark.chapter) ? mark.chapter : done[0], order = [first, ...done.filter(n => n !== first)].slice(0, 6);
-    void Promise.all(order.map(n => api.chapter(id, n))).then(found => {
+    const mark = bookmarks.get(source), first = mark && done.includes(mark.chapter) ? mark.chapter : done[0], order = [first, ...done.filter(n => n !== first)].slice(0, 6);
+    void Promise.all(order.map(n => readChapter(id, n, book!.chapters[n]))).then(found => {
       if (!here) return;
-      const all = found.flatMap(c => c.scenes), start = Math.max(0, all.findIndex(s => s.chapter === mark?.chapter && s.index === mark.scene));
+      const all = found.flat(), start = Math.max(0, all.findIndex(s => s.chapter === mark?.chapter && s.index === mark.scene));
       setScenes([...all.slice(start), ...all.slice(0, start)]);
     }, () => undefined);
     return () => { here = false; };
@@ -58,7 +64,17 @@ function useScenery(book: BookInfo | null | undefined): Scene[] {
 
 const POSTCARDS = new Set(['establishing', 'wide', 'full', 'low-angle', 'behind']);
 
-function Front({ summary, books, choose }: { summary: BookSummary; books: BookSummary[]; choose: (id: string) => void }): ReactNode {
+interface FrontProps {
+  summary: BookSummary;
+  /** Where everything about it is. */
+  page: string;
+  note?: string;
+  /** Chapters to watch that somebody else has directed. */
+  others?: number;
+  shelf: ReactNode;
+}
+
+export function Front({ summary, page, note, others = 0, shelf }: FrontProps): ReactNode {
   const navigate = useNavigate(), book = useBook(summary.id), scenery = useScenery(book), slot = useRef<HTMLDivElement>(null);
   const [art, setArt] = useState<ArtId | null>(null), [turn, setTurn] = useState(0);
   const bible = book?.bible, scene = scenery[turn % Math.max(1, scenery.length)];
@@ -88,8 +104,10 @@ function Front({ summary, books, choose }: { summary: BookSummary; books: BookSu
   useCoverPainter(book, scenery);
 
   const box: Box = skin.narration.shape === 'none' ? { shape: 'rect', fill: `${skin.paper}f2`, color: skin.ink } : { ...skin.narration, fill: skin.paper, color: skin.ink };
-  const watching = summary.scenes > 0, mark = bookmarks.get(summary.id), going = mark && (mark.chapter > 0 || mark.scene > 0 || mark.beat > 0);
-  const chapter = mark && (!book || book.chapters[mark.chapter]?.scenes.length) ? mark.chapter : Math.max(0, book?.chapters.findIndex(c => c.scenes.length > 0) ?? 0), poster = coverUrl(summary);
+  const watching = summary.scenes > 0, source = sourceOf(summary), mark = bookmarks.get(source), going = mark && (mark.chapter > 0 || mark.scene > 0 || mark.beat > 0);
+  // Whoever was watching the version of someone else goes on with it.
+  const version = mark?.version && mark.version !== summary.id && !summary.of ? mark.version : summary.id, first = Math.max(0, book?.chapters.findIndex(c => c.scenes.length > 0) ?? 0);
+  const chapter = mark && (version !== summary.id || !book || book.chapters[mark.chapter]?.scenes.length) ? mark.chapter : first, poster = coverUrl(summary);
 
   return (
     <div className={`home ${watching && !failed ? '' : 'home-still'}`} style={skinVars(skin)}>
@@ -102,10 +120,11 @@ function Front({ summary, books, choose }: { summary: BookSummary; books: BookSu
           <Title key={art} text={summary.title} />
           {summary.author && <p className="front-author">{summary.author}</p>}
           {bible?.logline && <p className="front-logline">{bible.logline}</p>}
-          {!watching && <p className="front-logline">{summary.chapters === 1 ? 'Un capítulo' : `${summary.chapters} capítulos`} sin dirigir todavía.</p>}
+          {!watching && <p className="front-logline">{others ? `${others === 1 ? 'Un capítulo' : `${others} capítulos`} para ver.` : `${summary.chapters === 1 ? 'Un capítulo' : `${summary.chapters} capítulos`} sin dirigir todavía.`}</p>}
+          {note && <p className="front-note">{note}</p>}
           <div className="row">
-            {watching && <Button kind="main" icon="play" onClick={() => void navigate(`/ver/${summary.id}/${chapter + 1}`)}>{going ? 'Seguir viendo' : 'Ver'}</Button>}
-            <Button kind={watching ? 'plain' : 'main'} onClick={() => void navigate(`/libro/${summary.id}`)}>Abrir el libro</Button>
+            {watching && <Button kind="main" icon="play" onClick={() => void navigate(`/ver/${version}/${chapter + 1}`)}>{going ? 'Seguir viendo' : 'Ver'}</Button>}
+            <Button kind={watching ? 'plain' : 'main'} onClick={() => void navigate(page)}>Abrir el libro</Button>
           </div>
           {watching && !stage && !failed && <Progress value={progress || undefined} label="Preparando el escenario" />}
         </Panel>
@@ -117,29 +136,33 @@ function Front({ summary, books, choose }: { summary: BookSummary; books: BookSu
             <StylePicker value={art} own={own} onPick={setArt} />
           </div>
         )}
-        <Shelf books={books} front={summary.id} choose={choose} />
+        {shelf}
       </footer>
     </div>
   );
 }
 
-function Shelf({ books, front, choose }: { books: BookSummary[]; front: string; choose: (id: string) => void }): ReactNode {
+function AddBook(): ReactNode {
   const { open } = useUpload();
+  return <li><button type="button" className="shelf-add" onClick={open}><Icon id="plus" size={26} /><span>Añadir PDF o EPUB</span></button></li>;
+}
+
+export function Shelf({ label, books, front, choose, children }: { label: string; books: readonly BookSummary[]; front: string; choose: (id: string) => void; children?: ReactNode }): ReactNode {
   return (
-    <ul className="shelf" aria-label="Tus libros">
+    <ul className="shelf" aria-label={label}>
       {books.map(book => (
         <li key={book.id}>
           <button type="button" className={book.id === front ? 'on' : ''} aria-current={book.id === front} aria-label={book.title} title={book.title} onClick={() => choose(book.id)}><Cover book={book} /></button>
         </li>
       ))}
-      <li><button type="button" className="shelf-add" onClick={open}><Icon id="plus" size={26} /><span>Añadir PDF o EPUB</span></button></li>
+      {children}
     </ul>
   );
 }
 
 /** Books without a cover get one from their own stage. */
 export function useCoverPainter(book: BookInfo | null | undefined, scenes: readonly Scene[]): void {
-  const id = book?.id, bible = book?.bible, bare = book !== null && book !== undefined && !book.cover, scene = scenes.find(s => bible && (s.art ?? bible.arts[s.register]) === bible.arts.now && s.cast.length > 0) ?? scenes[0];
+  const id = book?.id, bible = book?.bible, bare = book !== null && book !== undefined && !book.cover && !book.guest && !book.of, scene = scenes.find(s => bible && (s.art ?? bible.arts[s.register]) === bible.arts.now && s.cast.length > 0) ?? scenes[0];
   useEffect(() => {
     if (!id || !bible || !bare || !scene) return;
     const abort = new AbortController();

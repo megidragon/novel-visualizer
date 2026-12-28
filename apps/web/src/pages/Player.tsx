@@ -1,9 +1,10 @@
 /** The performance: the stage fills the window and everything else stays out of the way. */
-import { ARTS, ids, standings, type ArtId, type BookInfo, type ChapterInfo, type Scene } from '@nv/core';
+import { ARTS, ids, standings, type ArtId, type BookInfo, type ChapterInfo, type Scene, type Version } from '@nv/core';
 import type { Stage } from '@nv/stage';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, audioUrl } from '../api.ts';
+import { wayIn } from '../App.tsx';
 import { useSize } from '../look/Panel.tsx';
 import { SKINS, skinVars, type Skin } from '../look/skins.ts';
 import { Button, Icon, IconButton, Progress } from '../parts/controls.tsx';
@@ -17,41 +18,56 @@ import { Show } from '../player/show.ts';
 import { Speech } from '../player/Speech.tsx';
 import { TitleCard } from '../player/TitleCard.tsx';
 import { Track } from '../player/Track.tsx';
-import { attempt, bookmarks, useBook, usePreferences, useScenes, useStore } from '../store.ts';
+import { attempt, bookmarks, isOut, useBook, useChoices, usePreferences, useScenes, useStore, useVersions, watchAs } from '../store.ts';
 import { live, useStage } from '../theatre.ts';
+import { editUrl, labelOf, locate, nameOf, optionsOf, pick, refresh, sourceOf, takeOf, urlOf, watchUrl } from '../versions.ts';
+import { useDirecting } from './Public.tsx';
 
 export function Player(): ReactNode {
-  const { id = '', n = '1' } = useParams();
+  const { id = '', n = '1' } = useParams(), [query] = useSearchParams(), asked = Number(query.get('version')) || undefined;
   const book = useBook(id), chapter = Number(n) - 1, info = book?.chapters[chapter];
+  // Others may have directed the chapters of a public book too, and anyone may have done it more than once.
+  const told = useVersions(book && (book.of || book.published) ? sourceOf(book) : undefined), versions = useMemo(() => refresh(told, book), [told, book]);
   // Whoever chooses a style keeps it from one chapter to the next.
   const [art, setArt] = useState<ArtId | null>(null);
   if (book === undefined) return <div className="player player-dark"><Progress label="Abriendo el libro" /></div>;
-  if (!book || !info) return <Missing />;
-  return <Performance key={`${id}/${chapter}`} {...{ book, chapter, info, art, setArt }} />;
+  if (!book || !info) return <Missing id={id} />;
+  return <Performance key={`${id}/${chapter}/${asked}`} {...{ book, chapter, info, asked, versions, art, setArt }} />;
 }
 
-const Missing = (): ReactNode => {
-  const navigate = useNavigate();
+const Missing = ({ id }: { id: string }): ReactNode => {
+  const navigate = useNavigate(), out = isOut(useStore(s => s.session)), [source, version] = id.split('~');
   return (
     <div className="player player-dark player-message">
-      <h1>Este capítulo no existe</h1>
-      <Button kind="main" onClick={() => navigate('/')}>Volver a la biblioteca</Button>
+      <h1>Este capítulo no está aquí</h1>
+      <p>{version ? 'Quien hizo esta versión puede haberla quitado.' : out ? 'Puede que el libro no sea público. Si es tuyo, entra con tu usuario.' : 'Puede que el libro ya no esté, o que no sea público.'}</p>
+      <div className="row">
+        <Button kind="main" onClick={() => navigate(version ? `/publica/${source}` : '/')}>{version ? 'Abrir el libro' : 'Ir a la biblioteca'}</Button>
+        {out && !version && <Button onClick={() => navigate(wayIn(location.pathname))}>Entrar</Button>}
+      </div>
     </div>
   );
 };
+
+/** Where the page of a book is, for whoever is looking. */
+const pageOf = (book: BookInfo): string => (book.guest ? `/publica/${sourceOf(book)}` : `/libro/${book.id}`);
 
 interface PerformanceProps {
   book: BookInfo;
   chapter: number;
   info: ChapterInfo;
+  /** What each one has directed of it. */
+  versions: Version[];
   /** The style the reader has chosen, instead of the book's own. */
   art: ArtId | null;
   setArt: (art: ArtId | null) => void;
 }
 
-function Performance({ book, chapter, info, art, setArt }: PerformanceProps): ReactNode {
-  const slot = useRef<HTMLDivElement>(null);
-  const scenes = useScenes(book.id, chapter, info), { bible } = book;
+function Performance({ book, chapter, info, asked, versions, art, setArt }: PerformanceProps & { asked: number | undefined }): ReactNode {
+  const slot = useRef<HTMLDivElement>(null), choice = useChoices(s => s[sourceOf(book)]);
+  // Another take may be finished meanwhile, and nobody wants the chapter to change in the middle.
+  const [wanted] = useState(() => asked ?? takeOf(choice, book.id, chapter) ?? info.take), take = info.takes.find(({ id }) => id === wanted)?.id;
+  const scenes = useScenes(book.id, chapter, info, true, take), { bible } = book;
   const arts = useMemo(() => [...new Set((scenes ?? []).map(s => art ?? s.art ?? bible?.arts[s.register] ?? 'watercolor'))], [scenes, bible, art]);
   const ready = Boolean(bible && scenes?.length);
   const { stage, progress, failed } = useStage(slot, arts, ready);
@@ -61,15 +77,18 @@ function Performance({ book, chapter, info, art, setArt }: PerformanceProps): Re
     <div className="player" style={skinVars(SKINS[first])}>
       <div ref={slot} className="player-stage" />
       {stage && bible && scenes?.length
-        ? <Playing {...{ stage, book, chapter, info, scenes, art, setArt }} />
-        : <Foyer book={book} chapter={chapter} info={info} loading={ready ? progress : null} failed={failed} />}
+        ? <Playing {...{ stage, book, chapter, info, take, versions, scenes, art, setArt }} />
+        : <Foyer book={book} chapter={chapter} info={info} versions={versions} loading={ready ? progress : null} failed={failed} />}
     </div>
   );
 }
 
+const inWords = (version: Version): string => nameOf(version).replace(/^./, letter => letter.toLowerCase());
+
 /** What there is to see before the curtain goes up. */
-function Foyer({ book, chapter, info, loading, failed }: { book: BookInfo; chapter: number; info: ChapterInfo; loading: number | null; failed: boolean }): ReactNode {
-  const navigate = useNavigate(), working = info.status === 'queued' || info.status === 'directing';
+function Foyer({ book, chapter, info, versions, loading, failed }: { book: BookInfo; chapter: number; info: ChapterInfo; versions: Version[]; loading: number | null; failed: boolean }): ReactNode {
+  const navigate = useNavigate(), working = info.status === 'queued' || info.status === 'directing', idle = !failed && loading === null && !working && !info.scenes.length;
+  const other = idle ? pick(versions.filter(v => v.id !== book.id), chapter) : undefined, own = useDirecting(sourceOf(book));
   const say = failed ? 'Este navegador no puede abrir el escenario: necesita WebGL 2.'
     : loading !== null ? 'Preparando el escenario'
       : info.status === 'error' ? info.error
@@ -84,8 +103,14 @@ function Foyer({ book, chapter, info, loading, failed }: { book: BookInfo; chapt
       <p role="status">{say}</p>
       {!failed && (loading !== null || working) && <Progress value={loading ?? (info.progress || undefined)} label={say ?? ''} />}
       <div className="row">
-        {!failed && loading === null && !working && <><Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter))}>{info.status === 'error' ? 'Volver a intentarlo' : 'Dirigir este capítulo'}</Button><Button icon="pencil" onClick={() => navigate(`/editar/${book.id}/${chapter + 1}`)}>Dirigirlo a mano</Button></>}
-        <Button onClick={() => navigate(`/libro/${book.id}`)}>Volver al libro</Button>
+        {other && <Button kind="main" icon="play" onClick={() => navigate(urlOf(other, chapter), { replace: true })}>Ver {inWords(other.version)}</Button>}
+        {idle && (book.guest ? <Button kind={other ? 'plain' : 'main'} onClick={() => own(chapter)}>Dirigir mi versión</Button> : (
+          <>
+            <Button kind={other ? 'plain' : 'main'} onClick={() => void attempt(api.direct(book.id, chapter))}>{info.status === 'error' ? 'Volver a intentarlo' : 'Dirigir este capítulo'}</Button>
+            <Button icon="pencil" onClick={() => navigate(editUrl(book.id, chapter))}>Dirigirlo a mano</Button>
+          </>
+        ))}
+        <Button onClick={() => navigate(pageOf(book))}>Volver al libro</Button>
       </div>
     </div>
   );
@@ -93,10 +118,12 @@ function Foyer({ book, chapter, info, loading, failed }: { book: BookInfo; chapt
 
 interface PlayingProps extends PerformanceProps {
   stage: Stage;
+  /** Nothing while it is being directed for the first time. */
+  take: number | undefined;
   scenes: Scene[];
 }
 
-function Playing({ stage, book, chapter, info, scenes, art, setArt }: PlayingProps): ReactNode {
+function Playing({ stage, book, chapter, info, take, versions, scenes, art, setArt }: PlayingProps): ReactNode {
   const navigate = useNavigate(), [query] = useSearchParams();
   const bible = book.bible!, preferences = usePreferences(), settings = useStore(s => s.app?.settings);
   const [picking, setPicking] = useState(false);
@@ -112,8 +139,10 @@ function Playing({ stage, book, chapter, info, scenes, art, setArt }: PlayingPro
 
   useEffect(() => {
     live.setBook(bible);
-    const mark = bookmarks.get(book.id), wanted = Number(query.get('escena')), line = Number(query.get('linea') ?? NaN);
-    const start = wanted > 0 ? { scene: wanted - 1, beat: Math.max(0, scenes[wanted - 1]?.beats.findIndex(b => b.line === line) ?? 0) } : mark?.chapter === chapter && mark.scene < scenes.length ? mark : { scene: 0, beat: 0 };
+    const source = sourceOf(book), saved = bookmarks.get(source), mark = saved?.chapter === chapter ? saved : null, same = (mark?.version ?? source) === book.id && (!mark?.take || mark.take === take), wanted = Number(query.get('escena')), line = Number(query.get('linea') ?? NaN);
+    // Another version says the same lines in other scenes.
+    const start = wanted > 0 ? { scene: wanted - 1, beat: Math.max(0, scenes[wanted - 1]?.beats.findIndex(b => b.line === line) ?? 0) }
+      : mark && same && mark.scene < scenes.length ? mark : mark && !same && mark.line !== undefined ? locate(scenes, mark.line) : { scene: 0, beat: 0 };
     const created = new Show({ stage, bible, language: book.language, audio: file => audioUrl(book.id, file), onEnd: () => undefined });
     created.scenes = latest.current;
     created.tune(usePreferences.getState());
@@ -140,7 +169,12 @@ function Playing({ stage, book, chapter, info, scenes, art, setArt }: PlayingPro
 
   return (
     <div ref={frameRef} className="player-frame">
-      {show && <Watching {...{ show, stage, book, chapter, info, scenes, art, setArt, picking, setPicking, width, height }} ambience={ambience} ahead={Boolean(settings?.ahead) && (book.director ?? settings)?.provider !== 'agent'} leave={() => navigate(`/libro/${book.id}`)} />}
+      {show && (
+        <Watching
+          {...{ show, stage, book, chapter, info, take, versions, scenes, art, setArt, picking, setPicking, width, height }} ambience={ambience} leave={() => navigate(pageOf(book))}
+          ahead={Boolean(settings?.ahead && !book.guest && !book.of) && (book.director ?? settings)?.provider !== 'agent'}
+        />
+      )}
     </div>
   );
 }
@@ -179,12 +213,21 @@ interface WatchingProps extends PlayingProps {
   height: number;
 }
 
-function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picking, setPicking, ambience, ahead, leave, width, height }: WatchingProps): ReactNode {
+/** The version of the next chapter that follows this one, and where it is. Whoever directs a book wants to see their own. */
+function useNext({ book, versions, chapter }: Pick<PerformanceProps, 'book' | 'versions' | 'chapter'>): { following: BookInfo; onward: string } {
+  const source = sourceOf(book), choice = useChoices(s => s[source]), own = !book.guest && !book.of;
+  const found = own ? undefined : pick(versions, chapter + 1, choice, book.id), other = useBook(found?.version.id ?? book.id);
+  return { following: other ?? book, onward: found && other ? urlOf(found, chapter + 1) : watchUrl(book.id, chapter + 1) };
+}
+
+function Watching({ show, stage, book, chapter, info, take, versions, scenes, art, setArt, picking, setPicking, ambience, ahead, leave, width, height }: WatchingProps): ReactNode {
   const navigate = useNavigate(), preferences = usePreferences();
   const state = useSyncExternalStore(show.subscribe, show.snapshot);
   const bible = book.bible!, scene = scenes[state.scene] ?? scenes[scenes.length - 1], beat = scene.beats[Math.min(state.beat, scene.beats.length - 1)];
   const own = scene.art ?? bible.arts[scene.register], drawn = art ?? own, skin = SKINS[drawn];
-  const next = book.chapters[chapter + 1], more = info.status === 'directing' || info.status === 'queued', half = info.status === 'error';
+  const source = sourceOf(book), { following, onward } = useNext({ book, versions, chapter }), next = following.chapters[chapter + 1];
+  // What is watched is finished as soon as there is one take, even if another one is being made.
+  const more = !info.takes.length && (info.status === 'directing' || info.status === 'queued'), half = info.status === 'error';
   const place = bible.places.find(p => p.id === scene.place);
   const said = useCallback(() => show.said, [show]);
   // The styles show the moment at which they were opened, or the best one of the scenes that follow.
@@ -197,7 +240,7 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
   const idle = useIdle(state.playing && !picking && !state.ended), [begun, setBegun] = useState(false);
   useEffect(() => { if (state.playing) setBegun(true); }, [state.playing]);
 
-  useEffect(() => bookmarks.set(book.id, { chapter, scene: state.scene, beat: state.beat }), [book.id, chapter, state.scene, state.beat]);
+  useEffect(() => bookmarks.set(source, { chapter, scene: state.scene, beat: state.beat, version: book.id, take, line: beat.line }), [source, book.id, take, chapter, state.scene, state.beat, beat.line]);
 
   // While one chapter is watched, the next one is being made, unless someone has to go and call an agent for it. Whoever directs by hand has not asked anybody for that.
   useEffect(() => {
@@ -208,11 +251,11 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
   useEffect(() => {
     if (!forward) return;
     const timer = setTimeout(() => {
-      bookmarks.set(book.id, { chapter: chapter + 1, scene: 0, beat: 0 });
-      navigate(`/ver/${book.id}/${chapter + 2}`, { replace: true });
+      bookmarks.set(source, { chapter: chapter + 1, scene: 0, beat: 0, version: following.id });
+      navigate(onward, { replace: true });
     }, 2600);
     return () => clearTimeout(timer);
-  }, [forward, book.id, chapter, navigate]);
+  }, [forward, source, following.id, onward, chapter, navigate]);
 
   useEffect(() => {
     ambience.current?.set(scene, place, state.playing ? preferences.ambience * Math.min(1, preferences.volume) : 0);
@@ -221,7 +264,8 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
     if (beat.fx && state.playing) ambience.current?.strike(beat.fx.kind);
   }, [ambience, beat, state.playing]);
 
-  const edit = useCallback(() => void navigate(`/editar/${book.id}/${chapter + 1}?escena=${state.scene + 1}&linea=${beat.line}`), [navigate, book.id, chapter, state.scene, beat.line]);
+  // Only whoever directs a book can change it.
+  const edit = useCallback(() => { if (!book.guest) void navigate(editUrl(book.id, chapter, take === info.take ? undefined : take, { scene: state.scene, line: beat.line })); }, [navigate, book.id, book.guest, chapter, take, info.take, state.scene, beat.line]);
   const cycle = useCallback((by: number) => {
     const all = ids(ARTS);
     setArt(all[(all.indexOf(drawn) + by + all.length) % all.length]);
@@ -229,7 +273,7 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
 
   useEffect(() => {
     const press = (event: KeyboardEvent): void => {
-      if (event.target instanceof HTMLInputElement || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.ctrlKey || event.metaKey || event.altKey) return;
       const actions: Record<string, () => void> = {
         ' ': () => show.toggle(), k: () => show.toggle(), ArrowRight: () => (event.shiftKey ? show.nextScene() : show.step(1)), ArrowLeft: () => (event.shiftKey ? show.go(Math.max(0, state.scene - 1)) : show.step(-1)),
         e: () => cycle(event.shiftKey ? -1 : 1), o: () => setArt(null), f: () => toggleFull(), c: giveBack, m: edit,
@@ -253,13 +297,14 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
         <Speech key={`${scene.id}/${state.beat}/${drawn}`} {...{ stage, scene, beat, bible, skin, said, width, height, bottom }} size={preferences.size} feeling={standings(scene, state.beat).find(c => c.who === beat.who)?.feel} />
       )}
       {state.opening && begun && <TitleCard key={scene.id} skin={skin} title={scene.title} above={state.scene === 0 ? info.title || `Capítulo ${chapter + 1}` : ''} below={place && place.name !== scene.title ? place.name : ''} />}
-      {state.ended && <Interval {...{ book, chapter, info, more, half, forward, skin, leave }} again={() => { show.go(0); show.play(); }} />}
+      {state.ended && <Interval {...{ book, following, onward, chapter, info, versions, more, half, forward, skin, leave }} again={() => { show.go(0); show.play(); }} />}
 
-      {!begun && <button type="button" className="curtain" onClick={() => show.play()} aria-label="Empezar"><span><Icon id="play" size={52} /></span></button>}
+      {!begun && !state.ended && <button type="button" className="curtain" onClick={() => show.play()} aria-label="Empezar"><span><Icon id="play" size={52} /></span></button>}
 
       <header className="player-top">
         <button type="button" className="player-back" onClick={leave}><Icon id="left" /><span>{book.title}</span></button>
         <span className="player-where">{info.title || `Capítulo ${chapter + 1}`}<em>{scene.title}</em></span>
+        <Versions book={book} chapter={chapter} take={take} versions={versions} />
       </header>
 
       <footer className="player-bottom">
@@ -275,12 +320,28 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
           <button type="button" className={`player-style ${picking ? 'on' : ''}`} aria-expanded={picking} onClick={() => { setSample({ scene, beat: scene.beats.indexOf(beat) }); setPicking(!picking); }} title="Cambiar el estilo de dibujo (E)">
             <Icon id="brush" /><span style={{ fontFamily: skin.title.family, fontWeight: skin.title.weight }}>{ARTS[drawn].label}</span>
           </button>
-          <IconButton icon="pencil" label="Cambiar este momento a mano (M)" onClick={edit} />
+          {!book.guest && <IconButton icon="pencil" label="Cambiar este momento a mano (M)" onClick={edit} />}
           <Reading />
           <IconButton icon="full" label="Pantalla completa (F)" onClick={toggleFull} />
         </div>
       </footer>
     </div>
+  );
+}
+
+/** The ways in which this chapter has been directed, when it is more than one. Another one goes on at the same line. */
+function Versions({ book, chapter, take, versions }: { book: BookInfo; chapter: number; take: number | undefined; versions: Version[] }): ReactNode {
+  const navigate = useNavigate(), options = optionsOf(versions, chapter), now = options.find(o => o.version.id === book.id && o.take?.id === take) ?? options.find(o => o.version.id === book.id);
+  if (options.length < 2 || !now) return null;
+  const change = (key: string): void => {
+    const to = options.find(o => o.key === key)!;
+    watchAs(sourceOf(book), to, chapter);
+    navigate(watchUrl(to.version.id, chapter, to.take?.id), { replace: true });
+  };
+  return (
+    <select className="player-version" aria-label="Versión de este capítulo" title="Versión de este capítulo" value={now.key} onChange={e => change(e.target.value)}>
+      {options.map(o => <option key={o.key} value={o.key}>{labelOf(o, options.every(({ version }) => version.id === book.id))}</option>)}
+    </select>
   );
 }
 
@@ -291,8 +352,12 @@ function toggleFull(): void {
 
 interface IntervalProps {
   book: BookInfo;
+  /** The version that the next chapter is from, and where it is watched. */
+  following: BookInfo;
+  onward: string;
   chapter: number;
   info: ChapterInfo;
+  versions: Version[];
   /** The rest of the chapter is being directed. */
   more: boolean;
   /** Directing it failed, and what follows is missing. */
@@ -304,8 +369,11 @@ interface IntervalProps {
   again: () => void;
 }
 
-function Interval({ book, chapter, info, more, half, forward, skin, leave, again }: IntervalProps): ReactNode {
-  const navigate = useNavigate(), next = book.chapters[chapter + 1], making = next && (next.status === 'directing' || next.status === 'queued');
+function Interval({ book, following, onward, chapter, info, versions, more, half, forward, skin, leave, again }: IntervalProps): ReactNode {
+  const navigate = useNavigate(), next = following.chapters[chapter + 1], making = next && (next.status === 'directing' || next.status === 'queued'), own = useDirecting(sourceOf(book));
+  // Whoever has not directed the next one yet may want to see what others have made of it.
+  const other = next && !next.scenes.length ? pick(versions.filter(v => v.id !== following.id), chapter + 1) : undefined;
+  const go = (url: string): void => void navigate(url, { replace: true });
   return (
     <div className="interval" style={{ color: skin.ink, background: skin.paper }}>
       {more ? (
@@ -313,7 +381,10 @@ function Interval({ book, chapter, info, more, half, forward, skin, leave, again
       ) : half ? (
         <>
           <h2>Este capítulo se quedó a medias</h2><p role="alert">{info.error}</p>
-          <div className="row"><Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter, true))}>Volver a dirigirlo</Button><Button onClick={leave}>Volver al libro</Button></div>
+          <div className="row">
+            {!book.guest ? <Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter, true))}>Volver a dirigirlo</Button> : next?.scenes.length ? <Button kind="main" onClick={() => go(onward)}>Seguir con el siguiente</Button> : null}
+            <Button onClick={leave}>Volver al libro</Button>
+          </div>
         </>
       ) : !next ? (
         <><h2>Fin</h2><div className="row"><Button kind="main" onClick={leave}>Volver al libro</Button><Button onClick={again}>Ver este capítulo otra vez</Button></div></>
@@ -324,8 +395,17 @@ function Interval({ book, chapter, info, more, half, forward, skin, leave, again
       ) : (
         <>
           <p>A continuación</p><h2>{next.title || `Capítulo ${chapter + 2}`}</h2>
-          {next.error && <p role="alert">{next.error}</p>}
-          <div className="row"><Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter + 1))}>Dirigir este capítulo</Button><Button icon="pencil" onClick={() => navigate(`/editar/${book.id}/${chapter + 2}`)}>Dirigirlo a mano</Button><Button onClick={leave}>Volver al libro</Button></div>
+          {next.error ? <p role="alert">{next.error}</p> : book.guest && <p>Todavía no lo ha dirigido nadie.</p>}
+          <div className="row">
+            {other && <Button kind="main" icon="play" onClick={() => go(urlOf(other, chapter + 1))}>Ver {inWords(other.version)}</Button>}
+            {book.guest ? <Button kind={other ? 'plain' : 'main'} onClick={() => own(chapter + 1)}>Dirigir mi versión</Button> : (
+              <>
+                <Button kind={other ? 'plain' : 'main'} onClick={() => void attempt(api.direct(book.id, chapter + 1))}>Dirigir este capítulo</Button>
+                <Button icon="pencil" onClick={() => navigate(editUrl(book.id, chapter + 1))}>Dirigirlo a mano</Button>
+              </>
+            )}
+            <Button onClick={leave}>Volver al libro</Button>
+          </div>
         </>
       )}
     </div>

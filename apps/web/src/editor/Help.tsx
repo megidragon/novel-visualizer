@@ -23,6 +23,7 @@ export function Help({ onClose }: { onClose: () => void }): ReactNode {
         <header><h2>Cómo funciona</h2><IconButton icon="close" label="Cerrar" onClick={onClose} /></header>
         <ol className="help-steps">{STEPS.map(([title, text]) => <li key={title}><b>{title}</b><p>{text}</p></li>)}</ol>
         <p>Todo se guarda solo, y se puede deshacer. El texto del libro no se pierde nunca: lo que dejes de mostrar se queda en el guion.</p>
+        <p>Un capítulo puede tener varias versiones, tuyas o de una IA. Los cambios van a la que tengas abierta. Para probar otra cosa sin tocarla, pulsa «Empezar otra versión».</p>
         <h3>Teclas</h3>
         <dl className="help-keys">{KEYS.map(([keys, what]) => <div key={keys}><dt>{keys}</dt><dd>{what}</dd></div>)}</dl>
       </div>

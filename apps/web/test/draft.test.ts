@@ -19,13 +19,14 @@ after(() => { for (const draft of all) draft.close(); });
 
 /** A server with one chapter, that can go wrong. */
 function table(scenes: Scene[] = START) {
-  const server = { scenes: copy(scenes), edition: 1, saves: 0, wrong: null as Error | null, slow: 0 };
-  const content = (): ChapterContent => ({ lines: copy(LINES), scenes: copy(server.scenes), edition: server.edition });
+  const server = { scenes: copy(scenes), edition: 1, take: 1, saves: 0, wrong: null as Error | null, slow: 0 };
+  const content = (): ChapterContent => ({ lines: copy(LINES), scenes: copy(server.scenes), edition: server.edition, take: server.take });
   const draft = new Draft({
     content: content(), bible: () => BIBLE, patience: 4, load: async () => content(),
-    async save(sent, base) {
+    async save(sent, base, take) {
       await pause(server.slow);
       if (server.wrong) throw server.wrong;
+      if (take !== server.take && base !== null) throw new Refused('No', 'changed');
       if (base !== null && base !== fingerprint(server.scenes)) throw new Refused('No', 'changed');
       server.scenes = tidy(copy(sent), { chapter: 0, lines: LINES, bible: BIBLE })!;
       server.edition++;
@@ -161,7 +162,7 @@ test('starting over can be undone', async () => {
   await draft.flush();
   server.scenes = copy(START);
   server.edition++;
-  draft.restart({ lines: copy(LINES), scenes: copy(START), edition: server.edition });
+  draft.restart({ lines: copy(LINES), scenes: copy(START), edition: server.edition, take: ++server.take });
   assert.deepEqual([draft.state.scenes[0].title, draft.unsaved, draft.state.saving, draft.state.undo], ['Plaza', false, 'saved', true]);
   draft.undo();
   await draft.flush();
@@ -182,4 +183,26 @@ test('voices arrive on their own and stay with what they say', async () => {
   draft.edit(all => all.with(0, amend(all[0], [0], { text: 'Otra cosa.' })));
   assert.equal(draft.heard(draft.state.scenes[0]).audio, undefined);
   assert.ok(draft.state.scenes.every(s => !('audio' in s)));
+});
+
+test('what is changed is always the same take, until it is not there', async () => {
+  const { server, draft, title } = table();
+  draft.restart({ lines: copy(LINES), scenes: copy(START), edition: 2, take: server.take = 2 });
+  assert.equal(draft.take, 2, 'starting over is another one');
+  title('En la segunda');
+  await until(draft, 'saved');
+  assert.deepEqual([server.scenes[0].title, draft.take], ['En la segunda', 2]);
+
+  // Somebody throws it away: what is left is the first one, and nobody writes over it.
+  Object.assign(server, { scenes: copy(START), take: 1, edition: 9 });
+  title('Sin guardar');
+  await draft.hear(9);
+  assert.deepEqual([draft.state.saving, draft.take, server.scenes[0].title], ['changed', 2, 'Plaza']);
+  await draft.settle('theirs');
+  assert.deepEqual([draft.take, draft.state.scenes[0].title, draft.state.saving], [1, 'Plaza', 'saved']);
+
+  // The same words in another take are not the same chapter.
+  Object.assign(server, { take: 3, edition: 12 });
+  await draft.hear(12);
+  assert.deepEqual([draft.take, draft.state.saving, draft.state.undo], [3, 'saved', false]);
 });

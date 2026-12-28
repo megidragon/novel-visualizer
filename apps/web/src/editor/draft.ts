@@ -28,8 +28,9 @@ interface Past { scenes: readonly Scene[]; cursor: number }
 export interface DraftOptions {
   content: ChapterContent;
   bible: () => Bible;
-  save: (scenes: readonly Scene[], base: string | null) => Promise<ChapterContent>;
-  load: () => Promise<ChapterContent>;
+  /** `take`: which of the ways in which the chapter has been directed is the one on the table. */
+  save: (scenes: readonly Scene[], base: string | null, take: number) => Promise<ChapterContent>;
+  load: (take: number) => Promise<ChapterContent>;
   /** Milliseconds without changes before they are kept. */
   patience?: number;
 }
@@ -66,6 +67,8 @@ export class Draft {
   readonly lines: readonly Line[];
   /** The last edition of the chapter that is known here. */
   edition: number;
+  /** The take that is being changed. The others are not touched. */
+  take: number;
   private readonly options: DraftOptions;
   private readonly listeners = new Set<() => void>();
   private past: Past[] = [];
@@ -82,10 +85,11 @@ export class Draft {
   private stale = false;
 
   constructor(options: DraftOptions) {
-    const { lines, scenes, edition } = options.content;
+    const { lines, scenes, edition, take } = options.content;
     this.options = options;
     this.lines = lines;
     this.edition = edition;
+    this.take = take;
     this.base = fingerprint(scenes);
     this.voices = voicesOf(scenes);
     // Cutting a scene must not turn the cameras of the ones that follow. This is not a change that anyone has made.
@@ -178,9 +182,9 @@ export class Draft {
     const { scenes } = this.state;
     this.set({ saving: 'saving' });
     try {
-      const content = await this.options.save(scenes, base);
+      const content = await this.options.save(scenes, base, this.take);
       this.failures = 0;
-      this.take(content);
+      this.learn(content);
       this.kept = scenes;
       const { unsaved } = this;
       this.set({ saving: unsaved ? 'waiting' : 'saved' });
@@ -195,8 +199,9 @@ export class Draft {
     }
   }
 
-  private take({ scenes, edition }: ChapterContent): void {
+  private learn({ scenes, edition, take }: ChapterContent): void {
     this.edition = Math.max(this.edition, edition);
+    this.take = take;
     this.base = fingerprint(scenes);
     this.voices = voicesOf(scenes);
   }
@@ -206,13 +211,14 @@ export class Draft {
     if (edition <= this.edition) return;
     if (this.work) return void (this.stale = true);
     this.stale = false;
-    const content = await this.options.load().catch(() => null);
+    const content = await this.options.load(this.take).catch(() => null);
     if (!content || !content.scenes.length || content.edition < this.edition) return;
     // Something was sent in the meantime, and its answer is newer than this.
     if (this.work) return void (this.stale = true);
-    const same = fingerprint(content.scenes) === this.base;
+    // When someone has thrown this take away, what comes is another one.
+    const same = content.take === this.take && fingerprint(content.scenes) === this.base;
     if (same) {
-      this.take(content);
+      this.learn(content);
       // They were waiting for an AI that has changed its mind.
       if (this.state.saving === 'busy') this.later(0);
       this.set({ saving: this.unsaved ? 'waiting' : 'saved' });
@@ -223,11 +229,11 @@ export class Draft {
   /** Two people, or two windows: `mine` stays and what they did goes, or the other way round. Whoever regrets giving up theirs can undo it. */
   async settle(which: 'mine' | 'theirs'): Promise<void> {
     if (which === 'mine') return void (await (this.work = this.send(null).finally(() => { this.work = null; })));
-    const content = await this.options.load();
+    const content = await this.options.load(this.take);
     if (content.scenes.length) this.replace(content, this.step());
   }
 
-  /** Whoever edits has asked the server to start over. What there was can still be brought back. */
+  /** Whoever edits has asked the server to start over, which is another take. What there was can still be brought back. */
   restart(content: ChapterContent): void {
     this.replace(content, this.step(), content.scenes[0].beats[0].line);
   }
@@ -240,7 +246,7 @@ export class Draft {
   /** What the server says, instead of what there was. Without a `past`, nobody here can undo what others did. */
   private replace(content: ChapterContent, past: Past[] = [], near = this.state.cursor): void {
     clearTimeout(this.timer);
-    this.take(content);
+    this.learn(content);
     const scenes = steady(silent(content.scenes)), { s, i } = find(scenes, near), cursor = scenes[s].beats[i].line;
     this.kept = scenes;
     this.past = past;

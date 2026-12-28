@@ -1,16 +1,15 @@
 /** What every page shares: the connection with the server, notices, and books dropped on the window. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { api } from './api.ts';
 import { IconButton, Progress } from './parts/controls.tsx';
-import { Login } from './pages/Login.tsx';
 import { connect, dismiss, isOut, knock, receive, say, useStore } from './store.ts';
 
 export function App(): ReactNode {
-  const session = useStore(s => s.session), out = isOut(session), inside = session !== null && !out;
+  const session = useStore(s => s.session), inside = session !== null && !isOut(session);
   useEffect(() => void knock(), []);
   useEffect(() => (inside ? connect() : undefined), [inside]);
-  if (!inside) return <div className="app">{out ? <Login /> : <div className="home home-empty"><Progress label="Abriendo" /></div>}<Notices /></div>;
+  if (!inside) return <div className="app">{session ? <Outlet /> : <div className="home home-empty"><Progress label="Abriendo" /></div>}<Notices /></div>;
   return (
     <DropZone>
       <Outlet />
@@ -34,17 +33,24 @@ function Notices(): ReactNode {
 }
 
 export function TopBar({ floating = false }: { floating?: boolean }): ReactNode {
+  const session = useStore(s => s.session), out = isOut(session), { pathname } = useLocation();
   return (
     <header className={`topbar ${floating ? 'topbar-floating' : ''}`}>
       <NavLink to="/" className="brand" aria-label="Novel Visualizer, biblioteca">Novel Visualizer</NavLink>
       <nav aria-label="Principal">
-        <NavLink to="/" end>Biblioteca</NavLink>
-        <NavLink to="/taller">Taller</NavLink>
-        <NavLink to="/ajustes">Ajustes</NavLink>
+        {!out && <NavLink to="/" end>Biblioteca</NavLink>}
+        {/* Without users there is nobody to publish for. */}
+        {session?.required && <NavLink to="/publica">{out ? 'Biblioteca pública' : 'Pública'}</NavLink>}
+        {!out && <NavLink to="/taller">Taller</NavLink>}
+        {!out && <NavLink to="/ajustes">Ajustes</NavLink>}
+        {out && <Link to={wayIn(pathname)}>Entrar</Link>}
       </nav>
     </header>
   );
 }
+
+/** The way in, and back to where someone was. Whoever comes from the shelf goes to their own. */
+export const wayIn = (from: string): string => (from === '/' || from === '/publica' ? '/entrar' : `/entrar?de=${encodeURIComponent(from)}`);
 
 const READABLE = '.pdf,.epub,.txt,.md,application/pdf,application/epub+zip';
 

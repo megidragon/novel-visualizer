@@ -103,8 +103,9 @@ export class Show {
     }
     const now = scenes[state.scene], { line } = opened.beats[state.beat];
     if (now?.id !== opened.id || now.beats[state.beat]?.line !== line) {
-      // The same line, wherever it is now. If it is not there yet, it is waited for.
-      if (!this.reach(line - 1)) this.finish(line - 1);
+      // The same line, wherever it is now. If it is not there yet, it is waited for. Long lines are told in pieces: 12, 12.33…
+      const before = line - 0.001;
+      if (!this.reach(before)) this.finish(before);
     } else if (state.opening && state.voice !== 'recorded' && now.audio) {
       // A voice that arrives later is used from the next scene on.
       this.go(state.scene, state.beat);
