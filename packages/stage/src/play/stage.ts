@@ -6,7 +6,7 @@
  * `beat(index, seconds)` when a line starts.
  */
 import { Color, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Scene as Set3D, SphereGeometry, Vector3, WebGLRenderer, type ShaderMaterial, type Vector4 } from 'three';
-import { CharacterDesign, LocationDesign, type ArtId, type Beat, type Bible, type MarkId, type PoseId, type Scene, type ShotId, type StageMarkId } from '@nv/core';
+import { CharacterDesign, LocationDesign, needsOf, type ArtId, type Beat, type Bible, type MarkId, type PoseId, type Scene, type ShotId, type StageMarkId } from '@nv/core';
 import { Actor } from '../actors/actor.ts';
 import type { Lamp, Puppet } from '../actors/puppet.ts';
 import { summon } from '../actors/summon.ts';
@@ -167,8 +167,15 @@ export class Stage {
   /* Book and style                                                    */
   /* ---------------------------------------------------------------- */
 
+  /** Takes in a book, or what has changed in it. The scene that is on goes on, unless the change is in it: then the stage is left empty. */
   setBook(bible: Bible): void {
+    const { scene, world, bible: before } = this, looks = (b: Bible): string => JSON.stringify([scene!.art ?? b.arts[scene!.register], needsOf(scene!, b)]);
     this.bible = bible;
+    if (scene && world && looks(before) === looks(bible)) {
+      // Nobody is looking at the other places, and they may be different now. Characters are compared when they come in.
+      for (const w of this.worlds.splice(0)) if (w === world) this.worlds.push(w); else w.dispose();
+      return;
+    }
     for (const id of [...this.actors.keys()]) this.dismiss(id);
     this.troupe = this.cast = [];
     for (const w of this.worlds.splice(0)) w.dispose();
@@ -741,6 +748,7 @@ export class Stage {
 
   dispose(): void {
     this.stop();
+    this.scene = null;
     this.setBook(EMPTY);
     this.weather.clear();
     this.effects.clear();

@@ -11,7 +11,9 @@ const scene = (n: number, from: number, to: number, place = 'casa'): Scene => ({
   id: `c1s${n}`, title: `Escena ${n}`, place, cast: [], beats: Array.from({ length: to - from + 1 }, (_, i) => ({ line: from + i, kind: 'n', text: `Esta es la línea ${from + i}.`, acts: [] })),
 }) as unknown as Scene;
 
-function theatre(scenes: Scene[]): { show: Show; run: (until?: () => boolean) => void; line: () => number; entered: string[]; watched: number[] } {
+interface FakeStage { playing: Scene | null }
+
+function theatre(scenes: Scene[]): { show: Show; stage: FakeStage; run: (until?: () => boolean) => void; line: () => number; entered: string[]; watched: number[] } {
   const entered: string[] = [], watched: number[] = [];
   const stage = {
     playing: null as Scene | null, voice: null, onFrame: null as ((dt: number) => void) | null,
@@ -22,7 +24,7 @@ function theatre(scenes: Scene[]): { show: Show; run: (until?: () => boolean) =>
   show.scenes = scenes;
   show.go(0);
   show.play();
-  return { show, entered, watched, line: () => show.beat!.line, run: (until = () => show.state.ended) => { for (let i = 0; i < 2000 && !until(); i++) stage.onFrame!(0.25); } };
+  return { show, stage, entered, watched, line: () => show.beat!.line, run: (until = () => show.state.ended) => { for (let i = 0; i < 2000 && !until(); i++) stage.onFrame!(0.25); } };
 }
 const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -76,4 +78,17 @@ test('skipping reaches the end, and the next scenes when they come', () => {
   assert.deepEqual([line(), show.state.playing], [10, true]);
   show.step(-1);
   assert.equal(line(), 9);
+});
+
+test('news about the scene that is being watched do not leave the stage empty', () => {
+  const { show, stage, run, line, entered, watched } = theatre([scene(1, 0, 3), scene(2, 4, 6)]);
+  run(() => line() === 2);
+  show.dress({ characters: [] } as never);
+  assert.deepEqual(entered, ['c1s1@0'], 'the stage kept its scene: nothing to do');
+  stage.playing = null;
+  show.dress({ characters: [] } as never);
+  assert.deepEqual(entered, ['c1s1@0', 'c1s1@2 cut']);
+  assert.deepEqual([line(), show.state.playing, show.state.opening], [2, true, false]);
+  run();
+  assert.deepEqual(watched, [0, 1, 2, 2, 3, 4, 5, 6], 'and it goes on from there');
 });

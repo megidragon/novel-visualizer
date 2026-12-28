@@ -2,7 +2,7 @@
  * The two stages of the app: one plays live wherever it is needed, and the
  * other paints pictures (portraits, storyboards, covers) out of sight.
  */
-import type { ArtId, Bible, Scene } from '@nv/core';
+import { needsOf, type ArtId, type Bible, type Scene } from '@nv/core';
 import type { Stage } from '@nv/stage';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
@@ -126,11 +126,8 @@ function digest(text: string): string {
 
 /** Only what can be seen in the picture takes part in its name. */
 function nameOf({ bible, scene, beat, art, width, height }: Picture): string {
-  const people = scene.cast.map(c => bible.characters.find(p => p.id === c.who));
-  const place = bible.places.find(p => p.id === scene.place);
-  const things = new Set([...(place?.props ?? []), ...scene.props.map(p => p.item)]);
   const beats = scene.beats.slice(0, beat + 1).map(({ text: _text, ...rest }) => rest);
-  return digest(JSON.stringify([LOOK, people, place, bible.builds.filter(b => things.has(b.id)), scene.id, scene.time, scene.weather, scene.mood, scene.cast, scene.props, beats, beat, art, width, height, devicePixelRatio]));
+  return digest(JSON.stringify([LOOK, ...needsOf(scene, bible), scene.id, scene.time, scene.weather, scene.mood, scene.cast, scene.props, beats, beat, art, width, height, devicePixelRatio]));
 }
 
 class Easel {

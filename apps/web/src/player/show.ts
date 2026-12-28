@@ -107,6 +107,15 @@ export class Show {
     }
   }
 
+  /** The book has news. When they are about the scene that is being watched, it leaves the stage and has to come back. */
+  dress(bible: Bible): void {
+    const { options, opened, state } = this;
+    options.bible = bible;
+    if (!opened || options.stage.playing) return;
+    options.stage.enter(opened, state.beat, true);
+    options.stage.beat(state.beat, this.span(state.beat), true);
+  }
+
   /** Goes to the first line after another one. False if there is none yet. */
   private reach(line: number): boolean {
     for (const [scene, { beats }] of this.scenes.entries()) {

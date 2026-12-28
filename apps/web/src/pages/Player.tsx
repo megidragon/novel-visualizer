@@ -134,6 +134,8 @@ function Playing({ stage, book, chapter, info, scenes, art, setArt }: PlayingPro
     // Changes in the bible or the scenes reach the show through the effects below.
   }, [stage, book.id, chapter]);
 
+  // After the stage has them.
+  useEffect(() => show?.dress(bible), [show, bible]);
   useEffect(() => show?.update(scenes), [show, scenes]);
   useEffect(() => show?.tune(preferences), [show, preferences]);
   useEffect(() => stage.setArt(art), [stage, art]);

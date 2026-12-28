@@ -3,6 +3,7 @@ import { summarize, type AppState, type BookInfo, type BookSummary, type Chapter
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { api, onSignedOut, SignedOut } from './api.ts';
+import { keep } from './keep.ts';
 
 export interface Notice {
   id: number;
@@ -59,8 +60,9 @@ export async function knock(): Promise<void> {
 }
 
 /** Takes in a book as the server sees it now. */
-export function receive(book: BookInfo): void {
+export function receive(news: BookInfo): void {
   setState(s => {
+    const book = keep(s.open[news.id], news);
     const summary = summarize(book), books = s.books ?? [], known = books.some(b => b.id === book.id);
     return { open: { ...s.open, [book.id]: book }, books: s.books && (known ? books.map(b => (b.id === book.id ? summary : b)) : [summary, ...books]) };
   });

@@ -8,7 +8,7 @@
  */
 import { ANIMALS, type MarkId, type MoodId, type MoveId, type ShotId } from './catalog.ts';
 import { rng, type Rng } from './random.ts';
-import type { Act, Beat, Bible, CastEntry, CharacterDesign, Cue, Line, Scene, SceneAudio, SceneDirection } from './schema.ts';
+import type { Act, Beat, Bible, BuildDesign, CastEntry, CharacterDesign, Cue, Line, LocationDesign, Scene, SceneAudio, SceneDirection } from './schema.ts';
 import { plain, slugify } from './tolerant.ts';
 
 /** Finds a character by id, name or alias, in the loose way models refer to them. */
@@ -269,6 +269,12 @@ function directBeats(
     if (effect?.fx) beat.fx = { kind: effect.fx, on: effect.on ? (findCharacter(bible, effect.on)?.id ?? effect.on) : undefined };
     return beat;
   });
+}
+
+/** What a scene takes from the book: its people, its place and the things that were made for it. */
+export function needsOf(scene: Pick<Scene, 'cast' | 'place' | 'props'>, bible: Bible): [people: (CharacterDesign | undefined)[], place: LocationDesign | undefined, builds: BuildDesign[]] {
+  const place = bible.places.find(p => p.id === scene.place) ?? bible.places[0], things = new Set([...(place?.props ?? []), ...scene.props.map(p => p.item)]);
+  return [scene.cast.map(c => bible.characters.find(p => p.id === c.who)), place, bible.builds.filter(b => things.has(b.id))];
 }
 
 /* ------------------------------------------------------------------ */

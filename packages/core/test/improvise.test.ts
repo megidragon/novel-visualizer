@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { guessNames, guessWorld, improviseCharacter, improviseDirection, improviseSurvey, rng, randomCharacter, toLines, toScenes, type Bible, type ChapterDirection, type CharacterDesign, type LocationDesign } from '../src/index.ts';
+import { guessNames, guessWorld, improviseCharacter, improviseDirection, improviseSurvey, needsOf, rng, randomCharacter, toLines, toScenes, type Bible, type ChapterDirection, type CharacterDesign, type LocationDesign } from '../src/index.ts';
 
 const TALLER = [
   'Aquella noche de invierno, la nieve caía despacio sobre los tejados de Valdehierro. En el taller de don Eusebio, el relojero más viejo de la ciudad, ardía un fuego pequeño y cien relojes marcaban cien horas distintas.',
@@ -128,4 +128,12 @@ test('the same name always looks the same, and no two books share everything', (
   const arts = new Set(['La aldea', 'El molino', 'Trigo', 'Tierra', 'Los surcos', 'Barro', 'La siega'].map(title => guessWorld('La granja estaba en la aldea, junto al molino.', title).art));
   assert.ok(arts.size > 1, 'books of a kind are not all drawn alike');
   assert.ok(randomCharacter(rng('x'), 'modern').outfit);
+});
+
+test('a scene needs its people, its place and the things made for it, and nothing else of the book', () => {
+  const build = (id: string) => ({ id, name: id, parts: [] }) as never, person = (id: string) => ({ id, name: id }) as CharacterDesign, spot = (id: string, props: string[]) => ({ id, name: id, props }) as unknown as LocationDesign;
+  const bible = { characters: [person('eva'), person('leo'), person('ana')], places: [spot('casa', ['mesa', 'altar']), spot('mar', ['faro'])], builds: [build('altar'), build('faro'), build('nave')] } as unknown as Bible;
+  const needs = needsOf({ place: 'casa', cast: [{ who: 'leo' }, { who: 'nadie' }], props: [{ item: 'nave' }] } as never, bible);
+  assert.deepEqual(needs.flat().map(n => n?.id), ['leo', undefined, 'casa', 'altar', 'nave']);
+  assert.equal(needsOf({ place: 'otro', cast: [], props: [] } as never, bible)[1]?.id, 'casa', 'without a place of its own it is played in the first one');
 });
