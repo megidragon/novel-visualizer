@@ -1,6 +1,6 @@
-/** Creatures without a skeleton: a slime that squashes, a light that thinks and a darkness with claws. */
+/** Creatures without a skeleton: a slime that squashes, a light that thinks, a window that speaks and a darkness with claws. */
 import { Quaternion, Vector3, type Bone } from 'three';
-import { rng, type CharacterDesign, type PoseId, type SpeciesId } from '@nv/core';
+import { isWindow, rng, type CharacterDesign, type PoseId, type SpeciesId } from '@nv/core';
 import type { Mesher, P3 } from '../gfx/mesher.ts';
 import { clamp, mix, noise2, smoothstep } from '../gfx/noise.ts';
 import { coat, twist, type Anatomy, type Moment } from './creature.ts';
@@ -153,6 +153,53 @@ function wisp(d: CharacterDesign): Anatomy {
   };
 }
 
+/* ---- window ---- */
+
+const ROWS = 4;
+/** A System: a pane of light with writing, which types while it speaks. */
+function pane(d: CharacterDesign): Anatomy {
+  const S = clamp(0.8 + 0.2 * d.height, 0.85, 1.3), [a, , c] = coat(d, ['#5fc8ff', '#e6fbff', '#1c5c94']), line = lightness(a) < 0.35 ? blend(a, '#7fd8ff', 0.6) : a, glass = lightness(c) < 0.45 ? c : shade(a, -0.6), ink = blend(line, '#ffffff', 0.7);
+  const W = 1.5, T = 0.94, high = 1.56, CORE = 0, ROW = 1, SIGN = ROW + ROWS, BAR = SIGN + 1, left = -W / 2 + 0.13, y = (i: number): number => T / 2 - 0.29 - i * 0.115, long = [1.2, 0.98, 1.12, 0.62];
+  const at: P3[] = [[0, 0, 0], ...long.map((_, i): P3 => [left, y(i), 0]), [left + 0.05, T / 2 - 0.12, 0], [left, -T / 2 + 0.13, 0]];
+  let busy = 0;
+  return {
+    bind: at.map(([x, h, z]): P3 => [x * S, (h + high) * S, z * S]), height: 2.05 * S, girth: 0.5 * S, visage: 1.3 * S, pace: { walk: 0.9, run: 2.4 }, size: 3, lamp: { color: line, power: 1.6 }, translucent: true, body: 0.62,
+    build(m, sheer) {
+      sheer.at(0, (high - T / 2) * S, 0, () => { sheer.object().bind(CORE).paint({ mat: 'plain', color: glass, glow: 0.55 }); sheer.box(W, T, 0.012); }, 0, S);
+      m.at(0, 0, 0, () => {
+        const bar = (bone: number, x: number, h: number, w: number, tall: number, color: string, glow: number, deep = 0.03): void => { m.bind(bone).paint({ mat: 'plain', color, glow }).at(x, high + h - tall / 2, 0, () => void m.box(w, tall, deep)); };
+        m.object();
+        for (const s of [-1, 1]) { bar(CORE, 0, (s * T) / 2, W + 0.03, 0.022, line, 1.6); bar(CORE, (s * W) / 2, 0, 0.022, T, line, 1.6); for (const t of [-1, 1]) bar(CORE, s * (W / 2 - 0.05), (t * T) / 2, 0.17, 0.05, ink, 1.9, 0.04); }
+        bar(CORE, left + 0.46, T / 2 - 0.12, 0.62, 0.055, ink, 1.7);
+        bar(CORE, 0, T / 2 - 0.2, W - 0.2, 0.008, line, 1.2);
+        bar(CORE, 0, -T / 2 + 0.13, W - 0.24, 0.06, shade(glass, -0.4), 0.2, 0.02);
+        long.forEach((w, i) => bar(ROW + i, left + w / 2, y(i), w, 0.036, i === ROWS - 1 ? '#ffd27a' : ink, 1.5));
+        bar(BAR, left + (W - 0.24) / 2, -T / 2 + 0.13, W - 0.26, 0.044, '#6fffc0', 1.5);
+        m.object().bind(SIGN).paint({ mat: 'plain', color: '#ffd27a', glow: 1.9 }).at(left + 0.05, high + T / 2 - 0.12, 0, () => void m.ball(0.05, 0.05, 0.02, { seg: 4 }));
+      }, 0, S);
+    },
+    write(o, pose, m) {
+      const w: Partial<Record<PoseId, [number, number]>> = { attack: [0.05, 12], cast: [0.15, -5], raise: [0.2, -5], cheer: [0.12 + 0.1 * abs(sin(m.time * 4)), 0], recoil: [0.1, -14], bow: [-0.08, 12], crouch: [-0.3, 0], lie: [-0.5, 24], fly: [0.5, 0], wounded: [-0.2, 10] };
+      const [rise, lean] = w[pose] ?? [0, 0];
+      [rise, lean, pose === 'dance' ? sin(m.time * 3) * 8 : pose === 'wounded' ? noise2(m.time * 9, 3) * 5 : 0].forEach((v, i) => { o[i] = v; });
+    },
+    solve(p, bones, m) {
+      const t = m.time, core = bones[CORE], body = (((((core.parent?.rotation.y ?? 0) * 180) / PI + 180) % 360) + 360) % 360 - 180;
+      busy = max(busy * Math.exp(-m.dt * 1.6), Math.min(1, m.talk * 5));
+      core.position.set(noise2(t * 0.3, 1) * 0.05 * S, (high + p[0] + sin(t * 1.3) * 0.03) * S, 0);
+      // It is there to be read: it hardly turns away from the audience.
+      twist(core.quaternion.identity(), p[1], clamp(body, -26, 26) - body, p[2]);
+      const hang = (i: number, x: number, h: number): Bone => { bones[i].quaternion.copy(core.quaternion); bones[i].position.copy(v0.set(x, h, 0).multiplyScalar(S).applyQuaternion(core.quaternion)).add(core.position); return bones[i]; };
+      for (let i = 0; i < ROWS; i++) { const typed = clamp(((t * 0.55) % 1.35) * (ROWS + 0.6) - i, 0.02, 1); hang(ROW + i, left, y(i)).scale.x = mix(1, typed, busy); }
+      const sign = hang(SIGN, left + 0.05, T / 2 - 0.12);
+      twist(sign.quaternion, 0, t * (40 + busy * 200));
+      sign.scale.setScalar(1 + busy * 0.35 * abs(sin(t * 6)));
+      hang(BAR, left, -T / 2 + 0.13).scale.x = 0.3 + 0.3 * m.luck + 0.12 * sin(t * 0.7) + 0.2 * busy;
+    },
+    anchors: { top: [CORE, 0, (T / 2) * S, 0], head: [CORE, 0, 0, 0], eyes: [CORE, 0, 0, 0.02 * S], nose: [CORE, 0, 0, 0.02 * S], chest: [CORE, 0, 0, 0], hand: [CORE, (W / 2) * S, 0, 0], offhand: [CORE, (-W / 2) * S, 0, 0], feet: [CORE, 0, 0, 0] },
+  };
+}
+
 /* ---- shade ---- */
 
 /** Bones. */
@@ -283,4 +330,4 @@ function shade_(d: CharacterDesign): Anatomy {
   };
 }
 
-export const ODDITIES: Partial<Record<SpeciesId, (d: CharacterDesign) => Anatomy>> = { slime, wisp, shade: shade_ };
+export const ODDITIES: Partial<Record<SpeciesId, (d: CharacterDesign) => Anatomy>> = { slime, wisp: d => (isWindow(d) ? pane(d) : wisp(d)), shade: shade_ };

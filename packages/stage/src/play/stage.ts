@@ -6,7 +6,7 @@
  * `beat(index, seconds)` when a line starts.
  */
 import { Color, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Scene as Set3D, SphereGeometry, Vector3, WebGLRenderer, type ShaderMaterial, type Vector4 } from 'three';
-import { CharacterDesign, LocationDesign, needsOf, type ArtId, type Beat, type Bible, type MarkId, type PoseId, type Scene, type ShotId, type StageMarkId } from '@nv/core';
+import { CharacterDesign, detailOf, findProp, isWindow, LocationDesign, needsOf, type ArtId, type Beat, type Bible, type MarkId, type PoseId, type Scene, type ShotId, type StageMarkId } from '@nv/core';
 import { Actor } from '../actors/actor.ts';
 import type { Lamp, Puppet } from '../actors/puppet.ts';
 import { summon } from '../actors/summon.ts';
@@ -264,7 +264,9 @@ export class Stage {
     const place = scene.place === STUDIO ? NOWHERE : this.bible.places.find(p => p.id === scene.place) ?? this.bible.places[0] ?? NOWHERE;
     const marks = new Set<MarkId>(scene.cast.map(c => c.at));
     for (const b of scene.beats) for (const a of b.acts) if (a.at) marks.add(a.at);
-    const request: WorldRequest = { place, time: scene.time, mood: scene.mood, weather: scene.weather, props: scene.props, builds: this.bible.builds, marks };
+    // A System is its own window, and it is not always there.
+    const system = scene.cast.some(c => this.bible.characters.some(p => p.id === c.who && isWindow(p))), props = system ? scene.props.filter(p => findProp(p.item) !== 'system-panel') : scene.props;
+    const request: WorldRequest = { place, time: scene.time, mood: scene.mood, weather: scene.weather, props, builds: this.bible.builds, marks };
     const key = worldKey(request), i = this.worlds.findIndex(w => w.key === key);
     if (i !== -1) {
       const [found] = this.worlds.splice(i, 1);
@@ -504,7 +506,9 @@ export class Stage {
     const on = this.find(beat.on) ?? null, spot = on ? undefined : this.world!.spots.get(beat.on ?? '');
     // Whoever has the picture has already turned.
     const facing = !on ? 0 : on === this.star && !on.moving ? on.looking() : on.facing(this.sight(on));
-    return frame({ shot, move: beat.move, on, facing, thing: spot ? { at: spot.at, size: spot.size } : null, partner: on ? this.partner(on) : null, cast: this.cast, world: this.world!, lens: this.style.lens ?? 1, aspect: this.camera.aspect, span, seed: beat.take ?? `${this.scene!.id}:${i}` });
+    // A detail shows what the line speaks of: the pendant, the eyes, the hand and what it has just taken.
+    const part = !on || shot !== 'detail' ? undefined : beat.acts.some(a => a.who === on.id && a.held && a.held !== 'none') ? 'held' as const : detailOf(beat.text) ?? (on.puppet.laden ? 'held' as const : 'head' as const);
+    return frame({ shot, move: beat.move, on, facing, part, thing: spot ? { at: spot.at, size: spot.size } : null, partner: on ? this.partner(on) : null, cast: this.cast, world: this.world!, lens: this.style.lens ?? 1, aspect: this.camera.aspect, span, seed: beat.take ?? `${this.scene!.id}:${i}` });
   }
 
   private act(beat: Beat, instant: boolean, already?: string): void {
@@ -544,7 +548,7 @@ export class Stage {
   }
 
   private find(id: string | undefined): Actor | undefined {
-    return id ? this.cast.find(a => a.id === id) : undefined;
+    return id ? this.cast.find(a => a.id === id || (id === 'system-panel' && isWindow(a.design))) : undefined;
   }
 
   /** Who the direction says that shares the picture with this character. */
@@ -574,7 +578,8 @@ export class Stage {
     const world = this.world!, actor = this.find(id);
     if (actor) return { at: actor.group.position.clone(), chest: actor.anchor('chest', new Vector3()), height: actor.height, girth: actor.puppet.girth, yaw: (actor.group.rotation.y * 180) / Math.PI, actor };
     const thing = id ? world.spots.get(id) : undefined;
-    if (thing) return { at: thing.at.clone().setY(world.ground(thing.at.x, thing.at.z)), chest: thing.at.clone(), height: thing.size, girth: thing.size * 0.4, yaw: 0, actor: null };
+    // Small things are on top of something.
+    if (thing) return { at: thing.at.clone().setY(thing.size < 0.6 ? thing.at.y - thing.size / 2 : world.ground(thing.at.x, thing.at.z)), chest: thing.at.clone(), height: thing.size, girth: thing.size * 0.4, yaw: 0, actor: null };
     const at = new Vector3(0, world.ground(0, -1.2), -1.2);
     return { at, chest: at.clone().setY(at.y + 1.1), height: 0, girth: 0.5, yaw: 0, actor: null };
   }

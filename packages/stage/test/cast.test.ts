@@ -38,6 +38,24 @@ test('every species takes every pose with every feeling', () => {
   }
 });
 
+test('a System is a window that can always be read', () => {
+  const actor = arrive({ species: 'wisp', name: 'El Sistema', role: 'la voz que da las misiones' }), light = arrive({ species: 'wisp', name: 'Campanilla' }), out = new Vector3(), centre = new Vector3();
+  assert.ok(actor.girth > light.girth * 1.5, 'and other lights are still lights');
+  const triangles = inspect(actor.group, 'window');
+  assert.ok(triangles > 60 && triangles < 4000, `${triangles} triangles`);
+  for (const pose of ids(POSES)) {
+    actor.pose(pose, true);
+    for (const turn of [0, 70, 180, -120]) {
+      actor.group.rotation.y = (turn * Math.PI) / 180;
+      rehearse(actor, `window ${pose}`);
+      actor.anchor('hand', out).sub(actor.anchor('chest', centre));
+      assert.ok(Math.abs(out.x) > Math.abs(out.z) * 1.4, `${pose}: it faces the audience, whoever it talks to`);
+    }
+  }
+  actor.dispose();
+  light.dispose();
+});
+
 test('every outfit, hair and hat goes with every body', () => {
   const lists = { outfit: ids(OUTFITS), hair: ids(HAIRS), headwear: ids(HEADWEARS), beard: ids(BEARDS), age: ids(AGES), build: ids(BUILDS) };
   const figures = ['feminine', 'masculine', 'neutral'];

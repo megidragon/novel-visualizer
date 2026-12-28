@@ -175,6 +175,7 @@ export class Creature implements Puppet {
   }
 
   hold(_id: HeldId): void {}
+  readonly laden = false;
 
   update(i: PuppetInput): void {
     const { now, goal, from, humour } = this, dt = i.dt;

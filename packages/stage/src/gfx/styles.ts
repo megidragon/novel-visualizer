@@ -74,6 +74,8 @@ vec3 style(vec2 uv){
   vec3 paper = uPaper*(.965+.05*tooth(px))-fibres(px)*.018; paper *= vignette(uv, .13);
   vec3 hsv = rgb2hsv(s); float warm = smoothstep(.062, .022, min(hsv.x, 1.-hsv.x))*smoothstep(.42, .66, hsv.y)*(1.-far);
   vec3 wash = mix(uInk, saturate3(s, .8)*.72, .20+.55*warm); vec3 c = mix(paper, paper*wash*1.05, clamp(w*(1.+warm*.25), 0., .96)); c = mix(c, paper*uAccent*1.12, warm*.6*(1.-w*.4));
+  // Azurite, malachite and ochre, laid thin: by them people know each other from afar.
+  float mineral = smoothstep(.14, .5, hsv.y)*(1.-warm)*(act ? 1. : .62)*(1.-.6*far); c *= mix(vec3(1.), s/max(.06, max(s.r, max(s.g, s.b)))*1.06, mineral*(.42+.34*w));
   c = mix(c, uInk*1.05, clamp(stroke*.92, 0., .95));
   float mist = smoothstep(.55, .8, fbm(vec2(uv.x*2.1+uTime*.006, uv.y*7.)+4.))*smoothstep(.15, .85, far)*(sky ? .15 : .65); c = mix(c, paper*1.01, mist);
   vec4 sp = cells(px/150.+.5, .95); float drop = 1.-smoothstep(.0, .012+.02*fract(sp.y*7.), length(sp.zw)-.006); c = mix(c, uInk*1.4, drop*step(.93, sp.y)*.75);
@@ -193,7 +195,9 @@ vec3 style(vec2 uv){
     fragment: /* glsl */ `
 vec3 style(vec2 uv){
   vec2 px = PX(uv); vec3 c = beauty(uv); c *= mix(.22, 1., smoothstep(.1,.95,occlusion(uv))); vec3 halo = texture(tBlur3, uv).rgb*uExposure;
-  float l = dot(c, vec3(.42,.42,.16)); float h = dot(halo, vec3(.4,.4,.2)); l = l*1.05+max(0., h-.32)*.55; l = l/(l*.72+.42); l = pow(clamp(l,0.,1.), 1.18); l = mix(l, smoothstep(.02,.93,l), .85);
+  float l = dot(c, vec3(.42,.42,.16)); float h = dot(halo, vec3(.4,.4,.2));
+  // At night there would be nothing left but the windows: what little light there is counts for more.
+  l *= 1.+1.9*(1.-smoothstep(.02,.3,h)); l = l*1.05+max(0., h-.32)*.55; l = l/(l*.72+.42); l = pow(clamp(l,0.,1.), 1.18); l = mix(l, smoothstep(.02,.93,l), .85);
   float far = farness(uv); l = mix(l, l*.72+.10, far*.55);
   float v = vignette(uv, 1.); l *= mix(.18, 1., v);
   float grain = hash12(px+fract(uTime*7.31)*311.)+hash12(px*.5+fract(uTime*3.7)*171.); l += (grain-1.)*.055*(1.-abs(l-.45));

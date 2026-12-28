@@ -6,10 +6,10 @@
  * (+Z), positive towards +X; elevation 0 is eye level.
  */
 import { MathUtils, Vector3, Vector4, type PerspectiveCamera } from 'three';
-import { rng, type MoveId, type ShotId } from '@nv/core';
+import { rng, type DetailId, type MoveId, type ShotId } from '@nv/core';
 import type { Actor } from '../actors/actor.ts';
 import type { AnchorId, Limb } from '../actors/puppet.ts';
-import { clamp, mix, noise2 } from '../gfx/noise.ts';
+import { clamp, mix, noise2, smoothstep } from '../gfx/noise.ts';
 import type { Room } from '../world/interior.ts';
 import type { World } from '../world/world.ts';
 
@@ -20,6 +20,8 @@ export interface ShotRequest {
   on: Actor | null;
   /** Where that person will be facing, in degrees. */
   facing: number;
+  /** What of them a detail shows; their hands, unless told otherwise. */
+  part?: DetailId;
   /** An object of the set, when it is not about a person. */
   thing: { at: Vector3; size: number } | null;
   /** Who they are talking to. */
@@ -34,8 +36,10 @@ export interface ShotRequest {
   seed: string;
 }
 
-/** A request, plus the arms and swords that could cross in front of a face. */
-interface Job extends ShotRequest { limbs: readonly Bar[] }
+/** A request, plus the arms and swords that could cross in front of a face, and the body that the set must not hide. */
+interface Job extends ShotRequest { limbs: readonly Bar[]; body: Vector3 | null; broad: boolean }
+/** What a view of the whole place has to show, over the heads of the people. */
+const EXPANSE = [new Vector3(-4, 2.2, -2), new Vector3(4, 2.2, -2), new Vector3(0, 2.2, -2), new Vector3(0, 4.4, -6)];
 /** How thick it is and how near to the face it still bothers: one's own hand may well touch one's chin. */
 interface Bar extends Limb { thick: number; until: number }
 interface View { target: Vector3; az: number; el: number; dist: number; fov: number; roll: number }
@@ -46,6 +50,14 @@ const LEVEL = new Set<ShotId>(['wide', 'full', 'medium', 'close', 'extreme-close
 
 /** Shots about one person. As in the theatre, in these nobody turns their back on the audience. */
 export const PORTRAITS = new Set<ShotId>(['full', 'medium', 'dutch', 'close', 'extreme-close', 'low-angle', 'high-angle', 'detail']);
+
+/** Shots in which there is more to see of someone than their face. */
+const BODIES = new Set<ShotId>(['full', 'medium', 'dutch', 'low-angle', 'high-angle', 'behind']);
+
+/** Of somebody who lies on the ground: how much of their length the picture takes, up and across, how far from the head it looks, and from how high. */
+const LAID: Partial<Record<ShotId, readonly [tall: number, wide: number, along: number, el: number]>> = {
+  full: [0.85, 1.35, 0.48, 32], behind: [0.85, 1.35, 0.48, 32], medium: [0.62, 0.95, 0.26, 34], dutch: [0.62, 0.95, 0.26, 30], 'low-angle': [0.6, 1, 0.24, 13], 'high-angle': [1.1, 1.6, 0.45, 56], close: [0.36, 0, 0, 38], 'extreme-close': [0.2, 0, 0, 40], profile: [0.4, 0, 0, 10],
+};
 
 const RAD = Math.PI / 180;
 const around = (a: number): number => ((((a + 180) % 360) + 360) % 360) - 180;
@@ -63,6 +75,9 @@ export function frame(r: ShotRequest): Take {
   if ((shot === 'over-shoulder' || shot === 'two-shot') && !r.partner) shot = 'medium';
   if (shot === 'behind' && on && !on.free) shot = 'full';
   if (shot === 'detail' && !r.thing && !on) shot = 'wide';
+  // Whoever is nearly all face, such as a window with writing, has no hands to look at.
+  const part = r.part ?? 'held';
+  if (shot === 'detail' && on && !r.thing) shot = part === 'head' || on.puppet.visage > on.height * 0.5 ? 'close' : part === 'eyes' ? 'extreme-close' : 'detail';
   if (r.thing && !on && shot !== 'establishing' && shot !== 'wide' && shot !== 'top-down' && shot !== 'low-angle' && shot !== 'high-angle') shot = 'detail';
 
   /** Distance at which `tall` metres (and `wide` across) fill the picture. */
@@ -184,7 +199,7 @@ export function frame(r: ShotRequest): Take {
     }
     case 'low-angle': {
       v.fov = 44;
-      const tall = on ? Math.max(0.8, H * 0.95) : 4;
+      const tall = on ? Math.max(0.8, H * 0.95) : clamp((r.thing?.size ?? 3) * 1.15, 1, 24);
       if (on) { spot.copy(head); spot.y = mix(floor, head.y, 0.72); show(on); } else spot.copy(r.thing?.at ?? middle);
       v.el = -20;
       aim(spot, tall, 0.08);
@@ -194,7 +209,7 @@ export function frame(r: ShotRequest): Take {
     }
     case 'high-angle': {
       v.fov = 32;
-      const tall = on ? Math.max(1.1, H * 1.5) : 5;
+      const tall = on ? Math.max(1.1, H * 1.5) : clamp((r.thing?.size ?? 3) * 1.5, 1.4, 24);
       if (on) { spot.lerpVectors(on.group.position, head, 0.45); spot.y = mix(floor, head.y, 0.55); show(on); } else spot.copy(r.thing?.at ?? middle);
       v.el = 40;
       aim(spot, tall, 0.05);
@@ -253,23 +268,41 @@ export function frame(r: ShotRequest): Take {
     case 'detail': {
       v.fov = 26;
       let tall = 0.6;
-      if (r.thing) { v.target.copy(r.thing.at); tall = Math.max(0.5, r.thing.size * 1.7); v.az = clamp(sign * luck.range(12, 32), -limit, limit); v.el = 15; }
-      else if (on) { on.anchor('held', v.target); tall = Math.max(0.3, H * 0.3); v.el = 12; }
+      if (r.thing) {
+        // Small things from above and with air around; great ones from below, and as large as they fit.
+        const great = smoothstep(1.2, 4.5, r.thing.size);
+        v.target.copy(r.thing.at); tall = Math.max(0.5, r.thing.size * mix(1.7, 1.22, great)); v.az = clamp(sign * luck.range(12, 32), -limit, limit) * mix(1, 0.7, great); v.el = mix(15, -2, great); v.fov = mix(26, 40, great);
+      }
+      else if (on) {
+        const [size, el] = part === 'chest' ? [0.27, 3] : part === 'feet' ? [0.26, 9] : [0.3, 12];
+        on.anchor(part, v.target); tall = Math.max(0.3, H * size); v.el = el;
+        if (part === 'feet') v.target.y += tall * 0.3;
+      }
       see.push(v.target.clone());
       v.dist = reach(v.fov, tall);
       break;
     }
   }
 
+  const laid = on && !on.puppet.side && crown.y - floor < H * 0.4 ? LAID[shot] : undefined;
+  if (on && laid) {
+    // From above and from one side, as they are: at their height there is only floor, and the soles of their shoes.
+    const [tall, wide, along, el] = laid, { x, z } = on.group.position, axis = Math.atan2(head.x - x, head.z - z) / RAD, p = around(axis + 90), q = around(axis - 90);
+    v.az = clamp((Math.abs(p) < Math.abs(q) ? p : q) * 0.85 + jitter * 8, -limit, limit);
+    v.el = el;
+    v.target.set(mix(head.x, x, along * 2.2), floor + 0.12, mix(head.z, z, along * 2.2));
+    v.dist = reach(v.fov, H * tall, H * wide);
+  }
+
   // Longer lenses step back and flatten the picture.
   if (r.lens !== 1) {
     const k = clamp(r.lens, 0.5, 2.4), t = Math.tan((v.fov * RAD) / 2); v.fov = (2 * Math.atan(t / k)) / RAD; v.dist *= k;
     // The horizon stays where it was, instead of climbing and leaving the figures against the ground.
-    if (LEVEL.has(shot)) v.el = Math.atan(Math.tan(v.el * RAD) / k) / RAD;
+    if (LEVEL.has(shot) && !laid) v.el = Math.atan(Math.tan(v.el * RAD) / k) / RAD;
   }
   const edge = shot === 'extreme-close' ? 0 : Math.max(0.1, H * 0.07);
   gather(v, see, aspect, edge);
-  const job: Job = { ...r, limbs: cast.flatMap(a => a.puppet.limbs().filter(l => !l.thick || a !== on).map(l => ({ ...l, thick: l.thick ?? (l.held ? 0.05 : 0.12), until: a === on && !l.held ? 0.78 : 0.97 }))) };
+  const job: Job = { ...r, broad: !room && (shot === 'establishing' || shot === 'wide'), body: on && BODIES.has(shot) ? on.anchor('chest', new Vector3()) : null, limbs: cast.flatMap(a => a.puppet.limbs().filter(l => !l.thick || a !== on).map(l => ({ ...l, thick: l.thick ?? (l.held ? 0.05 : 0.12), until: a === on && !l.held ? 0.78 : 0.97 }))) };
   unblock(v, see, job);
   gather(v, see, aspect, edge);
   return movement(v, see, job, shot, sign);
@@ -328,6 +361,16 @@ function crosses(eye: Vector3, face: Vector3, limb: Bar): boolean {
   return t < limb.until && d0.addScaledVector(d1, t).addScaledVector(d2, -u).length() < limb.thick + 0.15 * t;
 }
 
+/** From outside, a room is seen through its open front. How much of the picture is the darkness around it, from 0 to 1. */
+function darkness(v: View, p: Vector3, room: Room, aspect: number): number {
+  const dz = p.z - room.d / 2, az = v.az * RAD, tall = (v.fov * RAD) / 2, wide = Math.atan(Math.tan(tall) * aspect);
+  if (dz <= 0 || Math.abs(az) > 1.4) return 0;
+  const at = (angle: number): number => p.x - Math.tan(clamp(angle, -1.5, 1.5)) * dz, left = at(az + wide), right = at(az - wide);
+  const out = Math.max(0, -room.w / 2 - left) + Math.max(0, right - room.w / 2), roof = room.over(clamp(p.x - Math.tan(az) * dz, -room.w / 2, room.w / 2), room.d / 2);
+  const near = dz / Math.cos(az), top = p.y + near * Math.tan(tall - v.el * RAD), low = p.y - near * Math.tan(tall + v.el * RAD);
+  return Math.min(1, out / (right - left) + (Math.max(0, top - roof) + Math.max(0, -low)) / (top - low));
+}
+
 /** How much gets in the way of a view: 0 is a clean shot. */
 function mess(v: View, see: readonly Vector3[], r: Job): number {
   const p = place(v, a0), { world } = r, room = world.room;
@@ -335,20 +378,26 @@ function mess(v: View, see: readonly Vector3[], r: Job): number {
   if (room) {
     if (Math.abs(p.x) > room.w / 2 - 0.25 && p.z < room.d / 2) bad += 60 + (Math.abs(p.x) - room.w / 2) * 20;
     if (p.z < -room.d / 2 + 0.3) bad += 200;
+    bad += darkness(v, p, room, r.aspect) * 110;
     if (v.el < 60 && p.y > room.over(clamp(p.x, -room.w / 2, room.w / 2), clamp(p.z, -room.d / 2, room.d / 2)) - 0.15 && p.z < room.d / 2) bad += 40;
   } else if (p.z < -6) bad += 60;
   if (!world.clear(p, p)) bad += 120;
   if (!room && (r.shot === 'wide' || r.shot === 'full' || r.shot === 'establishing') && !horizon(v, p, r)) bad += 26;
   if (p.y < world.ground(p.x, p.z) + 0.16) bad += 30 + (world.ground(p.x, p.z) + 0.16 - p.y) * 60;
+  if (r.body && !world.clear(p, b0.copy(r.body).lerp(p, 0.12))) bad += 42;
+  if (r.broad) for (const s of EXPANSE) if (!world.clear(p, b0.copy(s).lerp(p, 0.1))) bad += 30;
+  // What is filmed is not in its own way.
+  const skin = r.thing && !r.on ? clamp((r.thing.size * 0.6) / Math.max(0.1, v.dist), 0.1, 0.7) : 0.1;
   for (const s of see) {
-    if (!world.clear(p, b0.copy(s).lerp(p, 0.1))) bad += 90 / see.length;
+    if (!world.clear(p, b0.copy(s).lerp(p, skin))) bad += 90 / see.length;
     for (const l of r.limbs) if (crosses(p, s, l)) bad += 34 / see.length;
     for (const a of r.cast) {
       if (a === r.on || (r.shot === 'over-shoulder' && a === r.partner) || a.group.position.distanceToSquared(s) < 0.09) continue;
       const q = a.group.position, dx = s.x - p.x, dz = s.z - p.z, l2 = dx * dx + dz * dz || 1, t = ((q.x - p.x) * dx + (q.z - p.z) * dz) / l2;
       if (t < 0.02 || t > 0.94) continue;
       const near = Math.hypot(p.x + dx * t - q.x, p.z + dz * t - q.z), y = mix(p.y, s.y, t);
-      if (near < Math.min(0.5, a.puppet.girth) + 0.12 && y < q.y + a.height + 0.1 && y > q.y - 0.2) bad += (see.length > 1 && r.shot !== 'two-shot' ? 14 : 55);
+      // Skirts and robes take more room than whoever wears them.
+      if (near < Math.min(0.5, a.puppet.girth) + (y < q.y + a.height * 0.5 ? 0.34 : 0.12) && y < q.y + a.height + 0.1 && y > q.y - 0.2) bad += see.length > 1 && r.shot !== 'two-shot' ? (s === see[0] && PORTRAITS.has(r.shot) ? 40 : 14) : 55;
     }
   }
   return bad;
@@ -362,9 +411,9 @@ function unblock(v: View, see: readonly Vector3[], r: Job): void {
   if (mess(v, see, r) < 1) return;
   const { az, el, dist } = v;
   let best = Infinity, bestAz = az, bestEl = el, bestDist = dist;
-  for (const dEl of TRY_EL) for (const dAz of TRY_AZ) for (const k of [1, 0.72]) {
+  for (const dEl of TRY_EL) for (const dAz of TRY_AZ) for (const k of r.thing && !r.on ? [1, 0.72, 0.5] : [1, 0.72]) {
     const hidden = r.on && PORTRAITS.has(r.shot) ? Math.max(0, Math.abs(around(az + dAz - r.facing)) - 62) * 0.9 : 0;
-    const cost = Math.abs(dAz) * 0.5 + Math.abs(dEl) * 0.75 + (k < 1 ? 9 : 0) + Math.max(0, Math.abs(az + dAz) - (r.world.room ? 55 : 85)) * 2 + hidden;
+    const cost = Math.abs(dAz) * 0.5 + Math.abs(dEl) * 0.75 + (1 - k) * 32 + Math.max(0, Math.abs(az + dAz) - (r.world.room ? 55 : 85)) * 2 + hidden;
     if (cost >= best) continue;
     v.az = az + dAz; v.el = el + dEl; v.dist = dist * k;
     const total = cost + mess(v, see, r);
@@ -396,7 +445,7 @@ function movement(v: View, see: readonly Vector3[], r: Job, shot: ShotId, sign: 
     // An end that runs into something stays where the shot was good.
     if (r.move !== 'static' && mess(end, see, r) > mess(v, see, r) + 25) { end.az = mix(end.az, v.az, 0.85); end.el = mix(end.el, v.el, 0.85); end.dist = mix(end.dist, v.dist, 0.85); end.target.lerp(v.target, 0.85); }
   }
-  return { from, to, span: Math.max(1.5, r.span), shake, follow: r.on, part: shot === 'detail' ? 'held' : 'head', linear };
+  return { from, to, span: Math.max(1.5, r.span), shake, follow: r.on, part: shot === 'detail' ? r.part ?? 'held' : 'head', linear };
 }
 
 /** Plays takes on a real camera, follows whoever walks and lets the viewer look around. */

@@ -109,8 +109,8 @@ const puff = (fire: boolean): string => `void main(){ vec2 q = (vUv-.5)*2.; floa
   vec3 c = ${fire ? 'mix(mix(vec3(4.2,3.1,1.5), uColA*2.6, smoothstep(0.,.3,t)), uColB*(.35+.5*up), smoothstep(.28,.72,t))' : 'mix(uColB, uColA, clamp(up*.75+n*.45-.1, 0., 1.))'}; if (m*vA < .01) discard; oColor = vec4(c, clamp(m*1.5,0.,1.)*vA*uAmount); }`;
 
 /** Looping glow around someone: used by the effect and by characters whose nature it is. */
-export function auraShapes(shared: WorldUniforms, keep: Tools['keep'], height: number, girth: number, color: Color): { move(at: Vector3, k: number): void } {
-  const h = height * 1.22, r = Math.max(0.42, girth * 1.3), deep = color.clone().offsetHSL(0.06, 0, -0.16);
+export function auraShapes(shared: WorldUniforms, keep: Tools['keep'], height: number, girth: number, color: Color, least = 0.42): { move(at: Vector3, k: number): void } {
+  const h = height * 1.22, r = Math.max(least, girth * 1.3), deep = color.clone().offsetHSL(0.06, 0, -0.16);
   const shell = keep(tubeOf(shared, r, r * 0.6, h, `
     float a = vUv.x*6.2832; vec3 q = vec3(cos(a)*2.1, sin(a)*2.1, 0.); float n = fbm3(q+vec3(0., 0., vUv.y*2.2-uTime*1.7)); float n2 = vnoise3(q*2.6+vec3(3., 1., vUv.y*7.-uTime*4.6));
     float t = n*.95+n2*.42; float m = smoothstep(vUv.y*.9, vUv.y*.9+.26, t)*smoothstep(0., .06, vUv.y); vec3 N = normalize(cross(dFdx(vWorld), dFdy(vWorld))); float rim = soft(1.-abs(dot(N, normalize(cameraPosition-vWorld))), 1.4);
@@ -155,7 +155,7 @@ const hand = new Vector3(), tip = new Vector3(), a = new Vector3(), b = new Vect
 
 export const EFFECTS: Record<FxId, Make> = {
   aura(s, { shared, keep }) {
-    const color = vivid(s.color), shapes = auraShapes(shared, keep, s.on.height, s.on.girth, color), life = 5;
+    const color = vivid(s.color), shapes = auraShapes(shared, keep, s.on.height, s.on.girth, color, s.on.actor ? undefined : 0.14), life = 5;
     return { life, update(t, _k, _dt, out) {
       const k = envelope(t, life, 0.35, 0.9), at = s.on.actor?.group.position ?? s.on.at;
       shapes.move(at, k * (1.15 + 0.12 * Math.sin(t * 9)));

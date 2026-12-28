@@ -9,12 +9,13 @@ import { Ids, Mesher, type P2, type P3, type Roles } from '../gfx/mesher.ts';
 import { clamp, mix, noise2, smoothstep } from '../gfx/noise.ts';
 import { LAMPS, worldMaterial, type WorldUniforms } from '../gfx/world-material.ts';
 import { architecture } from './architecture.ts';
+import { gather, gathering } from './crowd.ts';
 import { buildBackdrop, caveRock, caveShell, cloudSea, floatingIslets, heavens, waterfall, woodDyes, type CaveRock, type Placement, type Scenery } from './backdrop.ts';
 import { fallenLeaves, farTree, FLORA_KINDS, groundTuft, type Season } from './flora.ts';
 import { buildRoom, type Room } from './interior.ts';
-import { levelGround, planLots, type Lot, type Paving } from './layout.ts';
+import { erect, levelGround, planLots, type Lot, type Monument, type Paving } from './layout.ts';
 import type { LitScene } from './light.ts';
-import { addLamp, createSetting, findItem, isFree, put, type Lamp, type Setting, type Spot } from './placing.ts';
+import { addLamp, createSetting, findItem, fit, housed, isFree, put, type Lamp, type Setting, type Spot } from './placing.ts';
 import { TASTES } from './rooms.ts';
 import { STRUCTURE_KINDS, type Site } from './structures.ts';
 import { buildFloor, buildPuddles, buildTerrain, buildWater, paintFloorPattern, shapeLand, SURFACE_LOOKS, type Land } from './terrain.ts';
@@ -37,6 +38,8 @@ export interface Mark {
   at: Vector3;
   yaw: number;
   rest: 'sit' | 'lie' | null;
+  /** Of a chair: where the floor is free next to it, for whoever falls from it or leaves it. */
+  floor?: Vector3;
 }
 
 export interface World {
@@ -282,7 +285,7 @@ function plant(d: Draft, land: Land, lots: Lot[], paving: Paving | null, worn?: 
 /** Free places for objects outdoors, best seen first. */
 const SLOTS: P2[] = [[-3.6, -1.7], [3.7, -1.9], [-2.4, -3.8], [2.6, -4], [0.4, -4.7], [-5.3, 0.4], [5.4, 0.2], [-5, -3.4], [5.1, -3.6], [0, -6.6]];
 
-function putProps(d: Draft, land: Land, m: Mesher): void {
+function putProps(d: Draft, land: Land, m: Mesher, monuments: ReadonlyMap<string, Monument>): void {
   const { request: { place, props, builds }, random, set } = d, slots = [...SLOTS], done = new Set<string>();
   const stand = (id: string, x: number, z: number, yaw: number, y: number): void => {
     const item = findItem(id, builds);
@@ -290,10 +293,16 @@ function putProps(d: Draft, land: Land, m: Mesher): void {
   };
   const add = (name: string, at?: MarkId): void => {
     const item = findItem(name, builds);
-    if (!item || done.has(item.id)) return;
+    if (!item || gathering(item.id) || done.has(item.id)) return;
     done.add(item.id);
     const w = item.max[0] - item.min[0], depth = item.max[2] - item.min[2], size = Math.max(w, depth) / 2;
-    if (item.landmark) { const [x, z] = [0, -11 - depth / 2]; put(m, set, item, x, land.height(x, z) - 0.1, z); return; }
+    const site = monuments.get(item.id);
+    if (site) {
+      // It may have been sculpted off its centre.
+      const k = fit(item), x = site.x - ((item.min[0] + item.max[0]) / 2) * k, z = site.z - ((item.min[2] + item.max[2]) / 2) * k;
+      put(m, set, item, x, land.height(site.x, site.z) - 0.05, z);
+      return;
+    }
     let x: number, z: number;
     const beside = at && at !== 'offstage' ? STAND[at] : undefined;
     if (beside) {
@@ -331,17 +340,32 @@ function putProps(d: Draft, land: Land, m: Mesher): void {
   for (const id of place.props) add(id);
 }
 
+/** Those who only watch come last, when everything else has its place. */
+function assemble(d: Draft, marks: Record<StageMarkId, Mark>, height: (x: number, z: number) => number, open: (x: number, z: number) => boolean, room: Room | null): void {
+  const { place, props, builds } = d.request, m = new Mesher({ roles: d.roles, ids: d.ids }), done = new Set<string>();
+  const stands = (Object.keys(STAND) as StageMarkId[]).map((id): P2 => [marks[id].at.x, marks[id].at.z]), { x, z } = marks.door.at;
+  for (const { item, at } of [...props, ...place.props.map(item => ({ item, at: undefined }))]) {
+    const kind = gathering(findItem(item, builds)?.id);
+    if (!kind || done.has(kind)) continue;
+    done.add(kind);
+    gather(m, d.set, kind, { culture: place.culture, colors: place.colors, height, open, marks: stands, door: [x, z], seats: ([marks.seat, marks.height] as Mark[]).map((m): P2 => [m.at.x, m.at.z]), room }, at, rng(`${place.id}/${kind}`));
+  }
+  addMesh(d, m);
+}
+
 /** Creates what the scene needs when the place does not offer it. */
 function meetNeeds(d: Draft, m: Mesher, ground: (x: number, z: number) => number, room: Room | null): void {
   const { request: { place, marks, builds }, set } = d, taste = TASTES[place.culture];
   const k = room ? Math.min(1, room.w / 9) : 1;
+  /** The first place where it fits and nothing stands in front of it. */
+  const clearing = (options: readonly P2[], r: number): P2 => options.find(([x, z]) => isFree(set, x, z, r) && isFree(set, x * 0.75, z + r + 0.6, 0.35)) ?? options[0];
   if (marks.has('seat') && !set.seats.length) {
     const id = room ? (place.culture === 'japanese' || taste === 'south' ? 'cushion' : taste === 'wild' ? 'log' : 'chair') : place.culture === 'japanese' || place.culture === 'chinese' ? 'stool' : taste === 'wild' || place.layout === 'none' ? 'log' : 'bench';
-    const item = findItem(id, builds), x = 1.9 * k, z = -1;
-    if (item) put(m, set, item, x, ground(x, z), z, -24);
+    const item = findItem(id, builds), [x, z] = clearing([[1.9 * k, -1], [-1.9 * k, -1], [2.5 * k, -1.6], [-2.5 * k, -1.6], [3.3 * k, -0.7], [-3.3 * k, -0.7]], 0.5);
+    if (item) put(m, set, item, x, ground(x, z), z, Math.round((-24 * x) / (1.9 * k)));
   }
   if (marks.has('height') && !room) {
-    const x = 2.9, z = -3.6, y = ground(x, z), tall = 1.7;
+    const [x, z] = clearing([[2.9, -3.6], [-2.9, -3.6], [4.3, -3], [-4.3, -3], [0, -4.8]], 1.3), y = ground(x, z), tall = 1.7;
     if (taste === 'wild' || !SURFACE_LOOKS[place.ground ?? 'grass'].built) {
       m.object().paint('rock', SURFACE_LOOKS[place.ground === 'redsand' ? 'redsand' : place.ground === 'sand' ? 'sand' : 'rock'].color).at(x, y - 0.3, z, () => void m.grid(26, 9, (u, v) => {
         const a = u * Math.PI * 2, r = (1.75 - 0.7 * v ** 1.4) * (0.82 + 0.4 * noise2(Math.sin(a) * 1.7 + 4, Math.cos(a) * 1.7 + v * 1.2, d.seed));
@@ -377,6 +401,13 @@ function markPlaces(d: Draft, ground: (x: number, z: number) => number, options:
   }
   const seat = set.seats[0];
   out.seat = seat ? { at: seat.at.clone(), yaw: seat.yaw, rest: seat.lying ? 'lie' : 'sit' } : { ...out.right, rest: null };
+  if (seat && !seat.lying) {
+    // In front of it or at its sides, wherever a whole body fits; a chair often has a table in front.
+    const a = (seat.yaw * Math.PI) / 180, fx = Math.sin(a), fz = Math.cos(a), fits = ([x, z]: P2): boolean => [-0.8, 0, 0.8].every(k => inside(x + fx * k, z + fz * k) && isFree(set, x + fx * k, z + fz * k, 0.3));
+    const spots = [0.9, 1.3, 1.8, 2.4].flatMap(far => [[far, 0], [0.2, far], [0.2, -far], [far * 0.7, far * 0.7], [far * 0.7, -far * 0.7]].map(([f, side]): P2 => [seat.at.x + fx * f + fz * side, seat.at.z + fz * f - fx * side]));
+    const free = spots.find(fits) ?? spots.find(([x, z]) => inside(x, z) && isFree(set, x, z, 0.36));
+    if (free) out.seat.floor = new Vector3(free[0], ground(...free), free[1]);
+  }
   const deck = set.decks.length ? set.decks.reduce((a, b) => (b.y > a.y ? b : a)) : null;
   const perch = lots.map(l => ({ l, p: STRUCTURE_KINDS[l.kind].perch })).find(o => o.p && Math.hypot(o.l.x, o.l.z) < 16);
   if (deck && deck.y > 0.7) out.height = mark(deck.x, deck.z + (room ? deck.d * 0.22 : 0), -deck.x * 8, deck.y);
@@ -412,8 +443,14 @@ function outdoors(d: Draft): Omit<World, 'key' | 'update' | 'dispose' | 'tune' |
     if (coast) land.height = (x, z) => mix(level - 3.4, raw(x, z), smoothstep(coast - 9, coast + 5, z + noise2(x * 0.06, 2, seed) * 5));
     land.underWater = (x, z) => land.height(x, z) < level + 0.06;
   }
-  const plan = planLots(place, land, random);
-  levelGround(land, plan);
+  const plan = planLots(place, land, random), monuments = new Map<string, Monument>();
+  for (const { item: name, at } of [...d.request.props, ...place.props.map(item => ({ item, at: undefined }))]) {
+    const item = findItem(name, d.request.builds);
+    if (!item?.landmark || monuments.has(item.id)) continue;
+    const k = fit(item), [x0, , z0] = item.min, [x1, h, z1] = item.max, mark = at && at !== 'offstage' ? STAND[at] : undefined;
+    monuments.set(item.id, erect(plan, land, place.layout, { w: (x1 - x0) * k, d: (z1 - z0) * k, h: h * k }, Math.sign(mark?.[0] ?? 0), [...monuments.values()]));
+  }
+  levelGround(land, plan, [...monuments.values()]);
   const site = siteFor(d);
 
   const earth = new Mesher({ roles, ids }), solid = new Mesher({ roles, ids });
@@ -448,7 +485,7 @@ function outdoors(d: Draft): Omit<World, 'key' | 'update' | 'dispose' | 'tune' |
   if (land.water?.kind === 'waterfall') waterfall(s);
   s.finish();
 
-  putProps(d, land, solid);
+  putProps(d, land, solid, monuments);
   const walk = (x: number, z: number): number => {
     let y = land.height(x, z);
     if (plan.paving && x > plan.paving.x0 && x < plan.paving.x1 && z > plan.paving.z0 && z < plan.paving.z1) y += plan.paving.road && Math.abs(x) > 4.1 ? 0.15 : 0.035;
@@ -458,6 +495,11 @@ function outdoors(d: Draft): Omit<World, 'key' | 'update' | 'dispose' | 'tune' |
   meetNeeds(d, solid, walk, null);
   addMesh(d, solid);
   const marks = markPlaces(d, walk, { room: null, land, lots: plan.lots });
+  const blocked = plan.lots.map(l => ({ l, k: STRUCTURE_KINDS[l.kind], a: (l.yaw * Math.PI) / 180 }));
+  assemble(d, marks, walk, (x, z) => !land.underWater(x, z) && Math.hypot(x, z) < land.radius - 0.6 && Math.abs(walk(x, z) - walk(x * 0.9, z * 0.9)) < 0.5 && blocked.every(({ l, k, a }) => {
+    const dx = x - l.x, dz = z - l.z;
+    return Math.abs(dx * Math.cos(a) - dz * Math.sin(a)) > k.w / 2 + 0.2 || Math.abs(dx * Math.sin(a) + dz * Math.cos(a)) > k.d / 2 + 0.2;
+  }), null);
   const shade = plant(d, land, plan.lots, plan.paving, worn);
   return { group: d.group, place, inside: false, room: null, marks, lamps: [], spots: set.spots, ground: walk, lots: plan.lots, shade, land };
 }
@@ -503,16 +545,18 @@ function indoors(d: Draft): Omit<World, 'key' | 'update' | 'dispose' | 'tune' | 
   const { request: { place, props, builds }, random, set, ids, roles } = d;
   const daylight = (d.shared.uSkyLow.value as Color).clone().lerp(d.shared.uSkyMid.value as Color, 0.35);
   const style = architecture(place.culture, random, { colors: place.colors, ruined: place.ruined, night: d.night });
-  const room = buildRoom(place, { style, set, random, make: () => new Mesher({ roles, ids }), night: d.night, daylight, shared: d.shared });
+  // What the scene puts somewhere goes there, although the place had it in another corner.
+  const chosen = new Set(props.map(p => findItem(p.item, builds)?.id)), rest = place.props.filter(name => { const id = findItem(name, builds)?.id; return !chosen.has(id) && !gathering(id); });
+  const room = buildRoom({ ...place, props: rest }, { style, set, random, make: () => new Mesher({ roles, ids }), night: d.night, daylight, shared: d.shared });
   const walk = (x: number, z: number): number => {
     let y = 0;
     for (const k of set.decks) if (k.round ? Math.hypot(x - k.x, z - k.z) < k.w / 2 : Math.abs(x - k.x) < k.w / 2 && Math.abs(z - k.z) < k.d / 2) y = Math.max(y, k.y);
     return y;
   };
   for (const p of props) {
-    const item = findItem(p.item, builds);
-    if (!item || set.spots.has(item.id) || item.landmark) continue;
-    const spot = (p.at === 'offstage' ? undefined : STAND[p.at]) ?? [0.4, -1.4], size = Math.max(item.max[0] - item.min[0], item.max[2] - item.min[2]) / 2, kx = Math.min(1, room.w / 7);
+    const whole = findItem(p.item, builds), item = whole && housed(whole, room);
+    if (!item || set.spots.has(item.id) || gathering(item.id)) continue;
+    const spot = (p.at === 'offstage' ? undefined : STAND[p.at]) ?? [0.4, -1.4], size = (Math.max(item.max[0] - item.min[0], item.max[2] - item.min[2]) / 2) * (item.scale ?? 1), kx = Math.min(1, room.w / 7);
     let x = spot[0] * kx + Math.sign(spot[0]) * (0.3 + size * 0.6), z = spot[1] - 0.8 - size;
     if (item.flat) [x, z] = [spot[0] * kx, spot[1]];
     x = clamp(x, -room.w / 2 + size + 0.1, room.w / 2 - size - 0.1);
@@ -545,7 +589,9 @@ function indoors(d: Draft): Omit<World, 'key' | 'update' | 'dispose' | 'tune' | 
   side(cut, c => c.z < depth / 2 + 0.12);
   if (room.view) outside(d, room);
   for (const shaft of room.shafts) d.group.add(shaft);
-  return { group: d.group, place, inside: true, room, marks: markPlaces(d, walk, { room, land: null, lots: [] }), lamps: [], spots: set.spots, ground: walk, sides };
+  const marks = markPlaces(d, walk, { room, land: null, lots: [] });
+  assemble(d, marks, walk, (x, z) => Math.abs(x) < w / 2 - 0.35 && z > -depth / 2 + 0.35 && z < depth / 2 - 1, room);
+  return { group: d.group, place, inside: true, room, marks, lamps: [], spots: set.spots, ground: walk, sides };
 }
 
 /* ------------------------------------------------------------------ */
@@ -581,7 +627,7 @@ export function buildWorld(request: WorldRequest, shared: WorldUniforms, materia
   const tint = new Color(1, 1, 1);
   const lots = 'lots' in base ? base.lots : [];
   // One sees through a gate, but only through its opening.
-  const solids = lots.map(l => ({ x: l.x, z: l.z, c: Math.cos((l.yaw * Math.PI) / 180), s: Math.sin((l.yaw * Math.PI) / 180), w: STRUCTURE_KINDS[l.kind].w * 0.46, d: STRUCTURE_KINDS[l.kind].d * 0.46, h: l.y + STRUCTURE_KINDS[l.kind].h * 0.7, gap: l.kind === 'gate' ? 1.3 : 0, open: ['bridge', 'pavilion', 'portal', 'dock', 'stairway', 'ruin'].includes(l.kind) })).filter(l => !l.open);
+  const solids = lots.map(l => ({ x: l.x, z: l.z, c: Math.cos((l.yaw * Math.PI) / 180), s: Math.sin((l.yaw * Math.PI) / 180), w: STRUCTURE_KINDS[l.kind].w * 0.46, d: STRUCTURE_KINDS[l.kind].d * 0.46, h: l.y + STRUCTURE_KINDS[l.kind].h * 0.7, gap: l.kind === 'gate' ? 1.3 : 0, low: l.kind === 'gate' ? l.y + 2.9 : Infinity, top: l.y + STRUCTURE_KINDS[l.kind].h, open: ['bridge', 'pavilion', 'portal', 'dock', 'stairway', 'ruin'].includes(l.kind) })).filter(l => !l.open);
 
   let sight: World['sight'] = null, rise = 0.13;
   for (const o of [...lots.map(l => ({ x: l.x, z: l.z, top: l.y + STRUCTURE_KINDS[l.kind].h })), ...set.obstacles.filter(o => !o.crown && o.r > 1.6 && o.h > 4).map(o => ({ x: o.x, z: o.z, top: o.h }))]) {
@@ -595,7 +641,7 @@ export function buildWorld(request: WorldRequest, shared: WorldUniforms, materia
       const t = i / n, x = mix(from.x, to.x, t), y = mix(from.y, to.y, t), z = mix(from.z, to.z, t);
       if (!place.inside && y < base.ground(x, z) + 0.08) return false;
       for (const o of set.obstacles) if (y < o.h) { const l = Math.hypot(x - o.x, z - o.z); if (l < o.r || (o.crown && l < o.crown && y > o.h * 0.36)) return false; }
-      for (const l of solids) { const dx = x - l.x, dz = z - l.z, across = Math.abs(dx * l.c - dz * l.s); if (y < l.h && across < l.w && across >= l.gap && Math.abs(dx * l.s + dz * l.c) < l.d) return false; }
+      for (const l of solids) { const dx = x - l.x, dz = z - l.z, across = Math.abs(dx * l.c - dz * l.s); if (((y < l.h && across >= l.gap) || (y > l.low && y < l.top)) && across < l.w && Math.abs(dx * l.s + dz * l.c) < l.d) return false; }
     }
     return true;
   };

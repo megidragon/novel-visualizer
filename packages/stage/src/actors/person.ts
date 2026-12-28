@@ -309,6 +309,8 @@ export class Person implements Puppet {
     if (instant) blendFace(this.mood, EXPRESSIONS[id], 1);
   }
 
+  get laden(): boolean { return this.thing !== null; }
+
   hold(id: HeldId): void {
     if (id === this.held && this.thing) return;
     this.held = id;

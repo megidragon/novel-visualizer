@@ -1,7 +1,7 @@
 /** Builds things without a graphics card and looks for holes in them. */
 import assert from 'node:assert/strict';
 import { InstancedMesh, Mesh, type Object3D } from 'three';
-import { LocationDesign, type MarkId, type WeatherId } from '@nv/core';
+import { BuildDesign, LocationDesign, type MarkId, type WeatherId } from '@nv/core';
 import { createWorldUniforms } from '../src/gfx/world-material.ts';
 import { buildWorld, createMaterials, type World } from '../src/world/world.ts';
 
@@ -33,9 +33,9 @@ export function inspect(root: Object3D, what: string): number {
   return triangles;
 }
 
-export function place(design: object, options: { weather?: WeatherId[]; marks?: MarkId[]; props?: { item: string; at: MarkId }[] } = {}): { world: World; triangles: number } {
-  const { weather = [], marks = [], props = [] } = options, spot = LocationDesign.parse({ id: 'there', name: 'There', ...design });
-  const world = buildWorld({ place: spot, time: 'afternoon', mood: 'serene', weather, props, builds: [], marks: new Set(marks) }, shared, materials), what = JSON.stringify(design);
+export function place(design: object, options: { weather?: WeatherId[]; marks?: MarkId[]; props?: { item: string; at: MarkId }[]; builds?: object[] } = {}): { world: World; triangles: number } {
+  const { weather = [], marks = [], props = [], builds = [] } = options, spot = LocationDesign.parse({ id: 'there', name: 'There', ...design });
+  const world = buildWorld({ place: spot, time: 'afternoon', mood: 'serene', weather, props, builds: builds.map(b => BuildDesign.parse(b)), marks: new Set(marks) }, shared, materials), what = JSON.stringify(design);
   for (const [name, mark] of Object.entries(world.marks)) finite([...mark.at.toArray(), mark.yaw], `${what} mark ${name}`);
   return { world, triangles: inspect(world.group, what) };
 }

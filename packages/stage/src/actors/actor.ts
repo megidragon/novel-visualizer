@@ -166,6 +166,7 @@ export class Actor {
     const person = puppet instanceof Person;
     if (mark.rest === 'sit' && !small) {
       if (person && (pose === 'sit' || !OWN_LEGS.has(pose))) { at.y = world.ground(at.x, at.z); seat = mark.at.y - at.y; }
+      else if (person && mark.floor) at.copy(mark.floor);
       else forward(person ? 0.5 : 0.5 + puppet.girth);
     } else if (mark.rest === 'lie') {
       if (person && IN_BED.has(pose)) { if (pose === 'sit' || pose === 'relaxed') pose = 'sit-floor'; else if (pose === 'read' || pose === 'think' || pose === 'weep' || pose === 'pray') seat = 0; }

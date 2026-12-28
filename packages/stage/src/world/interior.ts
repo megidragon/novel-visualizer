@@ -8,7 +8,7 @@ import { Mesher, type P2, type P3, type Paint } from '../gfx/mesher.ts';
 import { mix } from '../gfx/noise.ts';
 import { glowMaterial, type WorldUniforms } from '../gfx/world-material.ts';
 import { columnAt, doorAt, windowAt, type Architecture, type WindowKind } from './architecture.ts';
-import { addLamp, findItem, isFree, put, type Item, type Setting } from './placing.ts';
+import { addLamp, findItem, housed, isFree, put, type Item, type Setting } from './placing.ts';
 import { pickBy, ROOM_KINDS, TASTES, WILD_DRESS, type Ceiling, type Feature, type RoomKind, type Side } from './rooms.ts';
 import { paintFloorPattern, SURFACE_LOOKS } from './terrain.ts';
 
@@ -575,13 +575,13 @@ export function buildRoom(design: LocationDesign, context: { style: Architecture
   // Objects of this place that the usual furniture lacks.
   const slots = [...SLOTS];
   for (const name of design.props) {
-    const item = findItem(name, set.builds);
+    const whole = findItem(name, set.builds), item = whole && housed(whole, r);
     if (!item || done.has(item.id)) continue;
     done.add(item.id);
     if (item.wall) { place(r, item, random.pick([-0.3, 0.02, 0.4]), -1); continue; }
     if (item.hang) { place(r, item, 0, -0.2); continue; }
     if (item.flat) { place(r, item, 0, 0.04); continue; }
-    const size = Math.max(item.max[0] - item.min[0], item.max[2] - item.min[2]) / 2;
+    const size = (Math.max(item.max[0] - item.min[0], item.max[2] - item.min[2]) / 2) * (item.scale ?? 1);
     const i = slots.findIndex(([x, z]) => isFree(set, (x * r.w) / 2, (z * r.d) / 2, size));
     const [x, z] = slots.splice(i < 0 ? 0 : i, 1)[0] ?? [0.5, -0.5];
     place(r, item, x, z, { yaw: Math.round(-x * 34), y: item.small ? 0.74 : 0 });

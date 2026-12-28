@@ -67,6 +67,8 @@ export interface Puppet {
   pose(id: PoseId, instant?: boolean): void;
   feel(id: EmotionId, instant?: boolean): void;
   hold(id: HeldId): void;
+  /** Is there something in its hands? */
+  readonly laden: boolean;
   update(input: PuppetInput): void;
   /** A point of the body in world space, valid after `update`. */
   anchor(id: AnchorId, out: Vector3): Vector3;
