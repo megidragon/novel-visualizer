@@ -26,7 +26,8 @@ export function findCharacter(bible: Pick<Bible, 'characters'>, reference: strin
   });
 }
 
-const FREE_MARKS: MarkId[] = ['center', 'left', 'right', 'back-left', 'back-right', 'front-right', 'front-left', 'far-right', 'far-left', 'back'];
+/** Where people stand when nobody says where, the best places first. */
+export const FREE_MARKS: readonly MarkId[] = ['center', 'left', 'right', 'back-left', 'back-right', 'front-right', 'front-left', 'far-right', 'far-left', 'back'];
 
 function settleCast(scene: SceneDirection, bible: Bible, speakers: string[]): CastEntry[] {
   const cast: CastEntry[] = [];
@@ -97,7 +98,7 @@ export function toScenes(lines: readonly Line[], notes: readonly SceneDirection[
     const speakers = [...new Set(own.map(o => voices.get(o.at)).filter((w): w is string => Boolean(w)))];
     const cast = settleCast(note, bible, speakers);
     const index = firstIndex + scenes.length;
-    const id = `c${chapter + 1}s${index + 1}`;
+    const id = `c${chapter + 1}s${index + 1}`, dice = rng(`${id}:${own[0].line.text}`);
     const place = bible.places.find(p => p.id === note.place) ?? bible.places.find(p => slugify(p.name) === note.place) ?? bible.places[0];
     scenes.push({
       id, chapter, index,
@@ -109,14 +110,14 @@ export function toScenes(lines: readonly Line[], notes: readonly SceneDirection[
       register: note.register,
       cast,
       props: note.props,
-      beats: directBeats(own, voices, note, cast, bible, rng(`${id}:${own[0].line.text}`)),
+      beats: directBeats(own, voices, note, cast, bible, () => dice),
     });
   });
   return scenes;
 }
 
 /** People take turns when they talk; use that to fill the lines that nobody attributed. */
-function fillSpeakers(own: { line: Line; at: number }[], voices: Map<number, string>, present: readonly string[]): void {
+function fillSpeakers(own: { line: Pick<Line, 'kind' | 'same'>; at: number }[], voices: Map<number, string>, present: readonly string[]): void {
   // `—Hola —dijo Ana—. ¿Vienes?` is one voice interrupted by the narrator, whichever half has a name.
   const paragraphs: { who?: string; lines: number[] }[] = [];
   for (const { line, at } of own) {
@@ -155,8 +156,9 @@ const MOVES_BY_MOOD: Record<MoodId, MoveId[]> = {
 
 const INTENSE = new Set(['furious', 'afraid', 'crying', 'surprised', 'pained', 'angry']);
 
+/** `dice` is asked once for each line: it can be the same for all of them. `enters`: whoever speaks from nowhere comes in to do it. */
 function directBeats(
-  own: { line: Line; at: number }[], voices: Map<number, string>, note: SceneDirection, cast: CastEntry[], bible: Bible, random: Rng,
+  own: { line: Line; at: number }[], voices: Map<number, string>, note: Pick<SceneDirection, 'cues' | 'mood'>, cast: readonly CastEntry[], bible: Bible, dice: (at: number) => Rng, enters = true,
 ): Beat[] {
   const known = new Set(cast.map(c => c.who));
   /** Where everyone on stage is at each moment. */
@@ -195,13 +197,13 @@ function directBeats(
   let lastSpeaker: string | undefined;
   /** The last one the text named. */
   let lately = cast.length === 1 ? cast[0].who : undefined;
-  const choose = (options: ShotId[], on: string | undefined): ShotId => {
+  const choose = (random: Rng, options: ShotId[], on: string | undefined): ShotId => {
     const fresh = options.filter(s => !(last && last.shot === s && last.on === on));
     return random.pick(fresh.length ? fresh : options);
   };
 
   return own.map(({ line, at }, i) => {
-    const here = cues.get(at) ?? [];
+    const here = cues.get(at) ?? [], random = dice(at);
     const cue = here.find(c => c.shot) ?? here[0];
     const acts: Act[] = [];
     const free = (): MarkId => FREE_MARKS.find(m => ![...present.values()].includes(m)) ?? 'back';
@@ -217,7 +219,7 @@ function directBeats(
       }
     }
     const speaker = line.kind === 'd' || line.kind === 't' ? voices.get(at) : undefined;
-    if (speaker && line.kind === 'd' && known.has(speaker) && !present.has(speaker) && !acts.some(a => a.who === speaker)) {
+    if (enters && speaker && line.kind === 'd' && known.has(speaker) && !present.has(speaker) && !acts.some(a => a.who === speaker)) {
       // A voice from nobody would confuse: they come in to say it.
       const mark = free();
       present.set(speaker, mark);
@@ -225,7 +227,7 @@ function directBeats(
     }
     const named = speaker && present.has(speaker) ? speaker : mentioned(line.text);
     // Many sentences do not name their subject; they usually go on about whoever the last one was.
-    const subject = named ?? (line.kind === 'n' && lately && random.chance(0.6) ? lately : undefined);
+    const subject = named ?? (line.kind === 'n' && lately && random.chance(0.6) && present.has(lately) ? lately : undefined);
     if (named) lately = named;
     const target = cue?.on ? (findCharacter(bible, cue.on)?.id ?? cue.on) : undefined;
     const effect = here.find(c => c.fx);
@@ -239,20 +241,22 @@ function directBeats(
     } else if (last && line.text.length < 48 && subject === last.on && random.chance(0.6)) {
       shot = last.shot;
     } else if (on && line.kind === 't') {
-      shot = choose(['close', 'extreme-close', 'profile'], on);
+      shot = choose(random, ['close', 'extreme-close', 'profile'], on);
     } else if (on && speaker) {
       const heated = INTENSE.has(feelings.get(speaker) ?? '');
       const exchange = lastSpeaker !== undefined && lastSpeaker !== speaker;
       shot = heated
-        ? choose(['close', 'low-angle', 'close', 'extreme-close'], on)
+        ? choose(random, ['close', 'low-angle', 'close', 'extreme-close'], on)
         : exchange && present.size > 1
-          ? choose(['over-shoulder', 'medium', 'close', 'medium', 'two-shot'], on)
-          : choose(['medium', 'close', 'profile', 'full'], on);
+          ? choose(random, ['over-shoulder', 'medium', 'close', 'medium', 'two-shot'], on)
+          : choose(random, ['medium', 'close', 'profile', 'full'], on);
     } else if (on) {
-      shot = choose(sinceWide > 5 ? ['wide', 'full', 'behind'] : ['medium', 'full', 'low-angle', 'profile', 'behind', 'close', 'high-angle'], on);
+      shot = choose(random, sinceWide > 5 ? ['wide', 'full', 'behind'] : ['medium', 'full', 'low-angle', 'profile', 'behind', 'close', 'high-angle'], on);
     } else {
-      shot = choose(present.size ? ['wide', 'establishing', 'detail', 'high-angle', 'wide'] : ['wide', 'detail', 'establishing', 'top-down'], undefined);
+      shot = choose(random, present.size ? ['wide', 'establishing', 'detail', 'high-angle', 'wide'] : ['wide', 'detail', 'establishing', 'top-down'], undefined);
     }
+    // With nobody to look at, what is written is what the stage draws.
+    if (!on && !ALONE.has(shot)) shot = shot === 'detail' || present.size ? 'wide' : 'establishing';
     if (shot === 'establishing' || shot === 'wide') {
       sinceWide = 0;
       on = target;
@@ -271,6 +275,36 @@ function directBeats(
   });
 }
 
+/** Shots that need nobody. The stage draws a wide one instead of the others when there is no one to look at. */
+export const ALONE: ReadonlySet<ShotId> = new Set<ShotId>(['establishing', 'wide', 'top-down']);
+
+/** Chooses again the camera of the lines nobody has chosen one for. The others stay as they are, and count for what comes next. */
+export function reframe(scene: Scene, bible: Bible): Scene {
+  const { beats } = scene;
+  if (!beats.some(b => b.auto)) return scene;
+  const own = beats.map(({ kind, text }, at) => ({ line: { kind, text }, at })), voices = new Map(beats.flatMap(({ who }, at) => (who ? [[at, who] as const] : [])));
+  const cues = beats.map(({ shot, on = '', move, acts, auto }, line): Cue => ({ line, acts, fx: undefined, ...(auto ? { shot: undefined, on: '', move: undefined } : { shot, on, move }) }));
+  const views = directBeats(own, voices, { mood: scene.mood, cues }, scene.cast, bible, at => rng(`${beats[at].line}:${beats[at].auto}`), false);
+  let same = true;
+  const next = beats.map((beat, i): Beat => {
+    const { shot, on, move } = views[i];
+    if (!beat.auto || (shot === beat.shot && on === beat.on && move === beat.move && !beat.with)) return beat;
+    same = false;
+    const { on: _, with: __, ...rest } = beat;
+    return { ...rest, shot, move, ...(on && { on }) };
+  });
+  return same ? scene : { ...scene, beats: next };
+}
+
+/** Who would say each line of dialogue without a name, taking turns with those that have one. By their position in the scene. */
+export function takeTurns({ beats, cast }: Pick<Scene, 'beats' | 'cast'>, lines: readonly Line[], bible: Bible): Map<number, string> {
+  const own = beats.map(({ kind, line }, at) => ({ line: { kind, same: lines[Math.floor(line)]?.same ?? (line % 1 ? true : undefined) }, at }));
+  const said = new Map(beats.flatMap(({ who, kind }, at) => (who && kind === 'd' ? [[at, who] as const] : []))), known = new Set(said.keys());
+  fillSpeakers(own, said, cast.map(c => bible.characters.find(p => p.id === c.who)).filter(c => c && !ANIMALS.includes(c.species)).map(c => c!.id));
+  for (const at of known) said.delete(at);
+  return said;
+}
+
 /** What a scene takes from the book: its people, its place and the things that were made for it. */
 export function needsOf(scene: Pick<Scene, 'cast' | 'place' | 'props'>, bible: Bible): [people: (CharacterDesign | undefined)[], place: LocationDesign | undefined, builds: BuildDesign[]] {
   const place = bible.places.find(p => p.id === scene.place) ?? bible.places[0], things = new Set([...(place?.props ?? []), ...scene.props.map(p => p.item)]);
@@ -284,7 +318,12 @@ export function needsOf(scene: Pick<Scene, 'cast' | 'place' | 'props'>, bible: B
 const GAP = 0.35;
 
 /** Reading time of a line when there is no recorded voice. */
-export const readingTime = (text: string): number => Math.max(1.6, 0.7 + text.length / 15.5);
+export const readingTime = (text: string): number => (text ? Math.max(1.6, 0.7 + text.length / 15.5) : 0);
+
+/** How long a moment without words lasts when nobody says it. */
+export const SILENCE = 2.5;
+/** Seconds of silence after a line, besides the usual breath. */
+export const pauseAfter = ({ text, hold }: Pick<Beat, 'text' | 'hold'>): number => hold ?? (text ? 0 : SILENCE);
 
 export interface Timeline {
   cues: { start: number; end: number }[];
@@ -298,7 +337,7 @@ export function timeline(scene: Pick<Scene, 'beats' | 'audio'>): Timeline {
   const cues = scene.beats.map(beat => {
     const start = now;
     const end = start + readingTime(beat.text);
-    now = end + GAP;
+    now = end + GAP + pauseAfter(beat);
     return { start, end };
   });
   return { cues, duration: now + 0.4 };

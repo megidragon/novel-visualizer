@@ -139,7 +139,7 @@ export interface Bible {
 /* Scenes                                                              */
 /* ------------------------------------------------------------------ */
 
-const CastEntry = obj(
+export const CastEntry = obj(
   {
     who: ref('character id'),
     at: oneOf(MARKS, 'center', 'mark'),
@@ -151,7 +151,7 @@ const CastEntry = obj(
 );
 export type CastEntry = Infer<typeof CastEntry>;
 
-const Act = obj(
+export const Act = obj(
   {
     who: ref('character id'),
     pose: anyOf(POSES, 'pose'),
@@ -269,17 +269,29 @@ export interface Line {
 }
 
 export interface Beat {
-  /** Index of the line inside its chapter. */
+  /**
+   * Index of the line inside its chapter. Whoever directs by hand can cut a line in pieces and leave moments
+   * without words between two of them: those have a number in between, so 12.5 still comes from line 12.
+   */
   line: number;
   kind: LineKind;
+  /** Empty = a moment without words. */
   text: string;
   /** Character id of the speaker, when known. */
   who?: string;
   shot: NonNullable<Cue['shot']>;
   on?: string;
+  /** Who shares a shot of two. Without it, whoever they are dealing with. */
+  with?: string;
   move: NonNullable<Cue['move']>;
   acts: Act[];
   fx?: { kind: NonNullable<Cue['fx']>; on?: string };
+  /** Seconds of silence when it ends. */
+  hold?: number;
+  /** Nobody has chosen this camera: it changes with what happens. Each number is another proposal. */
+  auto?: number;
+  /** The luck of the camera: another word is the same shot from another angle. Without it, it depends on the place of the line. */
+  take?: string;
 }
 
 /** Timing of the recorded voice for each beat, in seconds. */
@@ -330,6 +342,8 @@ export interface ChapterInfo {
   error?: string;
   /** Something the reader should know although the chapter works. */
   notice?: string;
+  /** Someone has directed it by hand, and that would be lost by directing it again. */
+  hand?: boolean;
 }
 
 /**
@@ -429,6 +443,8 @@ export type LibraryEvent =
 export interface ChapterContent {
   lines: Line[];
   scenes: Scene[];
+  /** The one of its `ChapterInfo` when it was read. */
+  edition: number;
 }
 
 /** `effort`: whether it can be told how much to think. */

@@ -5,6 +5,7 @@ export * from './blueprint.ts';
 export * from './lines.ts';
 export * from './random.ts';
 export * from './direct.ts';
+export * from './edit.ts';
 export * from './people.ts';
 export * from './improvise.ts';
 export * from './props.ts';

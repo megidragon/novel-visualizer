@@ -55,6 +55,15 @@ test('sparse notes still cover every line of the text', () => {
   assert.equal(scenes[1].cast[0].pose, 'lie');
 });
 
+test('a camera without anyone to look at is written as what will be seen', () => {
+  const lines = toLines(['El mar golpeaba las rocas.', 'Una ventana seguía despierta.', 'Ana miró el farol.', 'Nadie dijo nada.']);
+  const bible = { characters: [CharacterDesign.parse({ id: 'ana', name: 'Ana' })], places: [], builds: [] } as unknown as Bible, shots = ['low-angle', 'detail', 'top-down', 'close'];
+  const seen = (who: string[], on = ''): string[] => toScenes(lines, [SceneDirection.parse({ from: 0, cast: who.map(id => ({ who: id })), cues: shots.map((shot, line) => ({ line, shot, on })) })], bible, { chapter: 0, firstIndex: 0, start: 0, end: lines.length })[0].beats.map(b => b.shot);
+  assert.deepEqual(seen([]), ['establishing', 'wide', 'top-down', 'establishing']);
+  assert.deepEqual(seen(['ana'], 'ana'), shots, 'with someone, nothing changes');
+  assert.deepEqual(seen([], 'lantern'), shots, 'things can be looked at too');
+});
+
 test('people take turns when nobody says who speaks', () => {
   const people = ['ana', 'bruno', 'carla', 'gato'].map(id => CharacterDesign.parse({ id, name: id, species: id === 'gato' ? 'cat' : 'human' }));
   const speakers = (paragraphs: string[], cast: string[], voices: [number, string][]): string => {

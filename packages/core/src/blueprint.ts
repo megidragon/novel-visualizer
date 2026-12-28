@@ -8,6 +8,7 @@
  * invents for a book, so both get the same materials, outlines and lighting.
  * Units are metres, Y is up, and an object stands on y = 0 facing +Z.
  */
+import type { Entry } from './catalog.ts';
 import { parseColor } from './tolerant.ts';
 
 /** Surface patterns drawn by the shader. The order is the index the shader uses. */
@@ -19,7 +20,7 @@ export const PATTERNS = [
 export type PatternId = (typeof PATTERNS)[number];
 export const patternIndex = (id: PatternId): number => PATTERNS.indexOf(id);
 
-export interface Material {
+export interface Material extends Entry {
   color: string;
   pattern: PatternId;
   /** 0 = matte, 1 = mirror-like highlights. */
@@ -28,53 +29,53 @@ export interface Material {
 }
 
 export const MATERIALS = {
-  plain: { color: '#c9bda8', pattern: 'plain' },
-  wood: { color: '#8a5c36', pattern: 'grain' },
-  darkwood: { color: '#4f3322', pattern: 'grain' },
-  plank: { color: '#94683f', pattern: 'planks' },
-  bark: { color: '#5f4a38', pattern: 'bark' },
-  leaf: { color: '#4f7a3c', pattern: 'leaf' },
-  thatch: { color: '#b8944f', pattern: 'thatch' },
-  brick: { color: '#a4553c', pattern: 'brick' },
-  stone: { color: '#8f8c86', pattern: 'blocks' },
-  rock: { color: '#7f7a73', pattern: 'rock' },
-  marble: { color: '#ddd8cd', pattern: 'marble', gloss: 0.45 },
-  plaster: { color: '#dccfb4', pattern: 'plaster' },
-  rooftile: { color: '#46525c', pattern: 'rooftile', gloss: 0.2 },
-  shingle: { color: '#6a4a3a', pattern: 'shingle' },
-  iron: { color: '#4a4b50', pattern: 'metal', gloss: 0.5 },
-  steel: { color: '#a5adb6', pattern: 'metal', gloss: 0.8 },
-  silver: { color: '#c9ced6', pattern: 'metal', gloss: 0.9 },
-  gold: { color: '#d8a63c', pattern: 'metal', gloss: 0.9 },
-  bronze: { color: '#97683a', pattern: 'metal', gloss: 0.7 },
-  rust: { color: '#8a4d2e', pattern: 'corrugated' },
-  glass: { color: '#a9d0d6', pattern: 'glass', gloss: 1 },
-  window: { color: '#ffcf7a', pattern: 'lattice', glow: 0.9 },
-  cloth: { color: '#a8473e', pattern: 'cloth' },
-  carpet: { color: '#8e2f36', pattern: 'carpet' },
-  leather: { color: '#6e452b', pattern: 'dirt', gloss: 0.25 },
-  paper: { color: '#efe4c9', pattern: 'plain' },
-  shoji: { color: '#f3ead2', pattern: 'lattice', glow: 0.25 },
-  skin: { color: '#d9a883', pattern: 'skin' },
-  hair: { color: '#2b1d14', pattern: 'hair' },
-  fur: { color: '#8c6f54', pattern: 'fur' },
-  scales: { color: '#3f7f68', pattern: 'scales', gloss: 0.5 },
-  bone: { color: '#e4dcc4', pattern: 'plain' },
-  crystal: { color: '#8fd3e8', pattern: 'crystal', gloss: 1, glow: 0.5 },
-  ice: { color: '#bfe2ee', pattern: 'ice', gloss: 0.9 },
-  snow: { color: '#f1f5f8', pattern: 'snow' },
-  water: { color: '#3f7f93', pattern: 'water', gloss: 0.9 },
-  lava: { color: '#ff6a1f', pattern: 'lava', glow: 1.6 },
-  flame: { color: '#ffb347', pattern: 'flame', glow: 2.4 },
-  neon: { color: '#ff3fa4', pattern: 'plain', glow: 2.6 },
-  panel: { color: '#8d979f', pattern: 'panel', gloss: 0.5 },
-  concrete: { color: '#9a9994', pattern: 'plaster' },
-  asphalt: { color: '#3f4145', pattern: 'asphalt' },
-  grass: { color: '#6c8f45', pattern: 'grass' },
-  sand: { color: '#d8bd85', pattern: 'sand' },
-  dirt: { color: '#7b5d41', pattern: 'dirt' },
-  books: { color: '#7a4436', pattern: 'books' },
-  runes: { color: '#7fd6e6', pattern: 'runes', glow: 0.8 },
+  plain: { label: 'Liso', color: '#c9bda8', pattern: 'plain' },
+  wood: { label: 'Madera', color: '#8a5c36', pattern: 'grain' },
+  darkwood: { label: 'Madera oscura', color: '#4f3322', pattern: 'grain' },
+  plank: { label: 'Tablones', color: '#94683f', pattern: 'planks' },
+  bark: { label: 'Corteza', color: '#5f4a38', pattern: 'bark' },
+  leaf: { label: 'Hojas', color: '#4f7a3c', pattern: 'leaf' },
+  thatch: { label: 'Paja', color: '#b8944f', pattern: 'thatch' },
+  brick: { label: 'Ladrillo', color: '#a4553c', pattern: 'brick' },
+  stone: { label: 'Piedra labrada', color: '#8f8c86', pattern: 'blocks' },
+  rock: { label: 'Roca', color: '#7f7a73', pattern: 'rock' },
+  marble: { label: 'Mármol', color: '#ddd8cd', pattern: 'marble', gloss: 0.45 },
+  plaster: { label: 'Yeso', color: '#dccfb4', pattern: 'plaster' },
+  rooftile: { label: 'Teja', color: '#46525c', pattern: 'rooftile', gloss: 0.2 },
+  shingle: { label: 'Tejuela', color: '#6a4a3a', pattern: 'shingle' },
+  iron: { label: 'Hierro', color: '#4a4b50', pattern: 'metal', gloss: 0.5 },
+  steel: { label: 'Acero', color: '#a5adb6', pattern: 'metal', gloss: 0.8 },
+  silver: { label: 'Plata', color: '#c9ced6', pattern: 'metal', gloss: 0.9 },
+  gold: { label: 'Oro', color: '#d8a63c', pattern: 'metal', gloss: 0.9 },
+  bronze: { label: 'Bronce', color: '#97683a', pattern: 'metal', gloss: 0.7 },
+  rust: { label: 'Chapa oxidada', color: '#8a4d2e', pattern: 'corrugated' },
+  glass: { label: 'Vidrio', color: '#a9d0d6', pattern: 'glass', gloss: 1 },
+  window: { label: 'Ventana encendida', color: '#ffcf7a', pattern: 'lattice', glow: 0.9 },
+  cloth: { label: 'Tela', color: '#a8473e', pattern: 'cloth' },
+  carpet: { label: 'Alfombra', color: '#8e2f36', pattern: 'carpet' },
+  leather: { label: 'Cuero', color: '#6e452b', pattern: 'dirt', gloss: 0.25 },
+  paper: { label: 'Papel', color: '#efe4c9', pattern: 'plain' },
+  shoji: { label: 'Papel de arroz', color: '#f3ead2', pattern: 'lattice', glow: 0.25 },
+  skin: { label: 'Piel', color: '#d9a883', pattern: 'skin' },
+  hair: { label: 'Pelo', color: '#2b1d14', pattern: 'hair' },
+  fur: { label: 'Pelaje', color: '#8c6f54', pattern: 'fur' },
+  scales: { label: 'Escamas', color: '#3f7f68', pattern: 'scales', gloss: 0.5 },
+  bone: { label: 'Hueso', color: '#e4dcc4', pattern: 'plain' },
+  crystal: { label: 'Gema', color: '#8fd3e8', pattern: 'crystal', gloss: 1, glow: 0.5 },
+  ice: { label: 'Hielo', color: '#bfe2ee', pattern: 'ice', gloss: 0.9 },
+  snow: { label: 'Nieve', color: '#f1f5f8', pattern: 'snow' },
+  water: { label: 'Agua', color: '#3f7f93', pattern: 'water', gloss: 0.9 },
+  lava: { label: 'Lava', color: '#ff6a1f', pattern: 'lava', glow: 1.6 },
+  flame: { label: 'Llama', color: '#ffb347', pattern: 'flame', glow: 2.4 },
+  neon: { label: 'Neón', color: '#ff3fa4', pattern: 'plain', glow: 2.6 },
+  panel: { label: 'Panel metálico', color: '#8d979f', pattern: 'panel', gloss: 0.5 },
+  concrete: { label: 'Hormigón', color: '#9a9994', pattern: 'plaster' },
+  asphalt: { label: 'Asfalto', color: '#3f4145', pattern: 'asphalt' },
+  grass: { label: 'Hierba', color: '#6c8f45', pattern: 'grass' },
+  sand: { label: 'Arena', color: '#d8bd85', pattern: 'sand' },
+  dirt: { label: 'Tierra', color: '#7b5d41', pattern: 'dirt' },
+  books: { label: 'Libros', color: '#7a4436', pattern: 'books' },
+  runes: { label: 'Runas', color: '#7fd6e6', pattern: 'runes', glow: 0.8 },
 } satisfies Record<string, Material>;
 export type MaterialId = keyof typeof MATERIALS;
 
@@ -142,6 +143,9 @@ const triple = (text: string, limit: number): [number, number, number] => {
   return [x, y, z];
 };
 
+/** What nobody says about a part. */
+const PLAIN = { n: [], pts: [], at: [0, 0, 0], rot: [0, 0, 0], mat: 'plain', glow: 0, mirror: '', bevel: 0, taper: 1, lump: 0, sides: 0, r: 0.03, d: 0.05, sway: 0 } satisfies Omit<Part, 'shape'>;
+
 /** Reads one line. Returns null when there is nothing drawable in it, never throws. */
 export function parsePart(line: string): Part | null {
   const words = line
@@ -154,9 +158,7 @@ export function parsePart(line: string): Part | null {
   const shape = head in SHAPES ? (head as ShapeId) : SHAPE_SYNONYMS[head];
   if (!shape) return null;
 
-  const part: Part = {
-    shape, n: [], pts: [], at: [0, 0, 0], rot: [0, 0, 0], mat: 'plain', glow: 0, mirror: '', bevel: 0, taper: 1, lump: 0, sides: 0, r: 0.03, d: 0.05, sway: 0,
-  };
+  const part: Part = { ...PLAIN, shape, n: [], pts: [] };
 
   for (const word of words) {
     if (word.startsWith('@')) {
@@ -236,6 +238,20 @@ const readColor = (word: string): string | null => {
   if ((COLOR_ROLES as readonly string[]).includes(id)) return id;
   return parseColor(word.startsWith('#') ? word : id);
 };
+
+/** To the millimetre, and without the zero before the point. */
+const short = (value: number): string => `${Math.round(value * 1000) / 1000 || 0}`.replace(/^(-?)0\./, '$1.');
+const joined = (values: readonly number[]): string => values.map(short).join();
+
+/** The line of a part, as `parsePart` reads it. What it would suppose anyway is left out. */
+export function writePart({ shape, n, pts, at, rot, mat, color, glow, gloss, mirror, ring, row, bevel, taper, lump, sides, r, r2, d, sway, light }: Part): string {
+  const options: [name: string, value: string | false | undefined][] = [
+    ['rot', rot.some(Boolean) && joined(rot)], ['mirror', mirror], ['ring', ring && joined(ring)], ['row', row && joined(row)], ['bevel', bevel > 0 && short(bevel)], ['taper', taper !== 1 && short(taper)], ['lump', lump > 0 && short(lump)],
+    ['sides', sides > 0 && short(sides)], ['r', r !== PLAIN.r && short(r)], ['r2', r2 !== undefined && short(r2)], ['d', d !== PLAIN.d && short(d)], ['glow', glow > 0 && short(glow)], ['gloss', gloss !== undefined && short(gloss)],
+    ['sway', sway > 0 && short(sway)], ['light', light && `${light.color},${short(light.power)}`],
+  ];
+  return [shape, ...n.map(short), ...pts.map(joined), at.some(Boolean) && `@${joined(at)}`, mat !== 'plain' && mat, color, ...options.map(([name, value]) => value && `${name}=${value}`)].filter(Boolean).join(' ');
+}
 
 export const parseParts = (lines: readonly string[], max = 60): Part[] => {
   const parts: Part[] = [];
