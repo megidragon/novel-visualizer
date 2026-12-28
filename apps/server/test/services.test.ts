@@ -93,7 +93,7 @@ test('services of the reader: how they are, and asking them', async () => {
   const own: CustomProvider = { id: 'custom-mio', name: 'Mío', url, model: 'grande' }, settings: Settings = { ...base, provider: own.id, custom: [own] };
   const status = async () => (await surveyProviders([own])).find(p => p.id === own.id)!;
   reset({ models: [{ id: 'text-embedding' }, { id: 'otro' }, { id: 'grande', context_length: 200_000 }] });
-  assert.deepEqual(await status(), { id: own.id, label: 'Mío', hint: url, effort: true, ready: true, detail: 'Responde', models: ['grande', 'otro'] });
+  assert.deepEqual(await status(), { id: own.id, label: 'Mío', hint: url, effort: true, ready: true, detail: 'Responde', models: ['grande', 'otro'], key: { from: null } });
   const model = await openModel(settings);
   assert.deepEqual([model?.label, model?.small], ['grande', false]);
   assert.equal((await openModel({ ...settings, model: 'otro' }))?.small, true, 'nobody says how much it can read, and it is at home');
@@ -104,8 +104,8 @@ test('services of the reader: how they are, and asking them', async () => {
   assert.deepEqual([(await status()).ready, (await status()).models], [true, ['grande']], 'only has the chat');
 
   reset({ key: 'secreta' });
-  assert.deepEqual([(await status()).ready, (await status()).detail], [false, 'Falta su clave: AI_KEY_MIO en el archivo .env']);
-  await assert.rejects((await openModel(settings))!.ask(question), { trouble: 'setup', message: /pide una clave.*AI_KEY_MIO/ });
+  assert.deepEqual([(await status()).ready, (await status()).detail], [false, 'Falta la clave']);
+  await assert.rejects((await openModel(settings))!.ask(question), { trouble: 'setup', message: /pide una clave.*Ajustes/ });
   process.env.AI_KEY_MIO = 'secreta';
   assert.equal((await status()).ready, true);
   assert.equal((await openModel(settings))?.small, false);

@@ -12,25 +12,30 @@ export const inheritedEnv: NodeJS.ProcessEnv = { ...process.env };
 
 const envFile = path.join(ROOT, '.env');
 
+/** The keys that came from the page, by the name they would have in `.env`. They win: someone has just chosen them. */
+export const written = new Map<string, string>();
+
+/** What `.env` or the system says, treating the placeholders of `.env.example` as empty. */
+function given(name: string): string {
+  const value = (process.env[name] ?? '').trim();
+  return /\.\.\.$/.test(value) ? '' : value;
+}
+
 /** Reads `.env` again: a key can be written while the application is open. What the system already had wins. */
 export function readEnv(): void {
   if (existsSync(envFile)) for (const [name, value] of Object.entries(parseEnv(readFileSync(envFile, 'utf8')))) if (!(name in inheritedEnv)) process.env[name] = value;
   // The SDK reads its key from the environment by itself, and a placeholder is not a key.
-  for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) if (!env(name)) delete process.env[name];
+  for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) if (!given(name)) delete process.env[name];
 }
 
-/** Reads a variable, treating the placeholders of `.env.example` as empty. */
-export function env(name: string): string {
-  const value = (process.env[name] ?? '').trim();
-  return /\.\.\.$/.test(value) ? '' : value;
-}
+export const env = (name: string): string => written.get(name) ?? given(name);
 
 readEnv();
 
 export const PORT = Number(env('PORT')) || 4321;
 /** Only this computer, unless told otherwise: the library holds the reader's own books. */
 export const HOST = env('HOST') || '127.0.0.1';
-/** The name it has outside, when a proxy that asks who is coming stands in front. */
+/** The name it has outside, behind a proxy. Then nobody comes in without a user. */
 export const PUBLIC_HOST = URL.parse(env('PUBLIC_URL'))?.host ?? '';
 export const LIBRARY_DIR = path.resolve(ROOT, env('LIBRARY_DIR') || 'library');
 export const MODELS_DIR = path.resolve(ROOT, env('VOICES_DIR') || 'models');
@@ -63,6 +68,11 @@ export function serviceUrl(value: string): string | null {
 
 /** The variable with the key of a service: named after it, and never one that belongs to another provider. */
 export const keyOf = (id: CustomId): string => `AI_KEY_${id.slice(7).replaceAll('-', '_').toUpperCase()}`;
+
+const KEYS: Partial<Record<ProviderId, string>> = { 'claude-api': 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY', lmstudio: 'LMSTUDIO_API_KEY' };
+
+/** The variable with the key of a provider, for those that are reached with one. */
+export const keyName = (id: ProviderId): string | null => (id.startsWith('custom-') ? keyOf(id as CustomId) : Object.hasOwn(KEYS, id) ? KEYS[id]! : null);
 
 const customId = (name: string): CustomId => `custom-${name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'otro'}`;
 

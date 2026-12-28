@@ -5,8 +5,10 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import type { BookInfo, Scene, Settings } from '@nv/core';
 import { ModelError, type Model } from '../src/ai/index.ts';
+import { Accounts } from '../src/accounts.ts';
 import { createApi } from '../src/api.ts';
 import { changeSettings } from '../src/config.ts';
+import { Keys } from '../src/keys.ts';
 import { Library } from '../src/library.ts';
 import { Producer } from '../src/producer.ts';
 import type { Recorder } from '../src/voices/index.ts';
@@ -40,13 +42,14 @@ async function studio(model: Model | (() => Promise<Model>) = scripted(answer), 
   };
   let settings: Settings = { provider: 'none', model: '', effort: 'low', voices: true, ahead: true, custom: [] };
   const producer = new Producer({ library, recorder, settings: () => settings, open: typeof model === 'function' ? model : async () => model });
-  const api = createApi({ library, producer, recorder, settings: { get: () => settings, set: async change => (settings = { ...settings, ...(change as Partial<Settings>) }) } });
+  const accounts = await Accounts.open(folder), keys = await Keys.open(folder);
+  const api = createApi({ library, producer, recorder, accounts, keys, settings: { get: () => settings, set: async change => (settings = { ...settings, ...(change as Partial<Settings>) }) } });
   const idle = async (): Promise<void> => {
     while (producer.busy) await new Promise(resolve => setTimeout(resolve, 5));
     await library.settle();
   };
   const json = async <T>(url: string, init?: RequestInit): Promise<T> => (await api.request(url, init)).json() as Promise<T>;
-  return { folder, library, producer, api, recorded, idle, json, settings: (change: Partial<Settings>) => (settings = { ...settings, ...change }) };
+  return { folder, library, producer, accounts, keys, api, recorded, idle, json, settings: (change: Partial<Settings>) => (settings = { ...settings, ...change }) };
 }
 
 const upload = (chapters = 3, paragraphs = 16): RequestInit => {
@@ -230,7 +233,7 @@ test('services of the reader are added, changed and removed, and nobody is left 
   const s = await studio(), book = s.library.get(((await (await s.api.request('/api/books', upload(1))).json()) as BookInfo).id) as BookInfo;
   let now: Settings = { provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] };
   const recorder = { voices: [], speaks: () => false, record: async () => null };
-  const api = createApi({ library: s.library, producer: new Producer({ library: s.library, recorder, settings: () => now, open: async () => null }), recorder, settings: { get: () => now, set: async value => (now = changeSettings(value, now)) } });
+  const api = createApi({ library: s.library, producer: new Producer({ library: s.library, recorder, settings: () => now, open: async () => null }), recorder, accounts: s.accounts, keys: s.keys, settings: { get: () => now, set: async value => (now = changeSettings(value, now)) } });
   const add = (value: object) => api.request('/api/providers', { method: 'POST', body: JSON.stringify(value) });
 
   const wrong = await add({ name: 'Mío', url: 'nada de nada', model: 'm' });
@@ -258,7 +261,7 @@ test('as many chapters as asked for, in order, and each book with its own AI', a
   const asked: string[] = [];
   const s = await studio();
   const producer = new Producer({ library: s.library, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), open: async ({ provider, model, effort }) => { asked.push(`${provider}/${model}/${effort}`); return scripted(answer); } });
-  const api = createApi({ library: s.library, producer, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: { get: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), set: async () => { throw new Error('no'); } } });
+  const api = createApi({ library: s.library, producer, accounts: s.accounts, keys: s.keys, recorder: { voices: [], speaks: () => false, record: async () => null }, settings: { get: () => ({ provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] }), set: async () => { throw new Error('no'); } } });
   const idle = async (): Promise<void> => { while (producer.busy) await new Promise(resolve => setTimeout(resolve, 5)); };
   const book = await load(s, 5), other = await load(s, 1), status = (): string[] => book.chapters.map(c => c.status);
   const patch = (director: unknown) => api.request(`/api/books/${book.id}`, { method: 'PATCH', body: JSON.stringify({ director }) });

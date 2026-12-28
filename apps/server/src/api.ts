@@ -1,13 +1,17 @@
 /** The HTTP interface: everything the web app can ask for. */
 import {
-  ArtPlan, CharacterDesign, LocationDesign, type AppState, type BookInfo, type ChapterContent, type LibraryEvent, type Settings,
+  ArtPlan, CharacterDesign, LocationDesign, PROVIDERS, type AppState, type BookInfo, type ChapterContent, type CustomId, type LibraryEvent, type ProviderId, type SessionInfo, type Settings,
 } from '@nv/core';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
-import { bestProvider, surveyProviders } from './ai/index.ts';
-import { addCustom, changeSettings, HOST, PUBLIC_HOST } from './config.ts';
+import { DAYS, Refused, type Accounts } from './accounts.ts';
+import { acceptsKey, bestProvider, surveyProviders } from './ai/index.ts';
+import { addCustom, changeSettings, HOST, keyName, keyOf, PUBLIC_HOST } from './config.ts';
 import { openDemo } from './demo/index.ts';
 import { sendFile } from './files.ts';
+import { cleanKey, type Keys } from './keys.ts';
 import type { Library } from './library.ts';
 import type { Producer } from './producer.ts';
 import { readBook, UnreadableBook } from './readers/index.ts';
@@ -18,20 +22,43 @@ export interface ApiOptions {
   producer: Producer;
   recorder: Recorder;
   settings: { get(): Settings; set(change: unknown): Promise<Settings> };
+  accounts: Accounts;
+  keys: Keys;
+}
+
+/** Outside it only travels encrypted, and the browser refuses a cookie with this name that was not set that way. */
+const cookieOf = (c: Context): { name: string; secure: boolean } => {
+  const secure = PUBLIC_HOST !== '' && c.req.header('host')?.toLowerCase() === PUBLIC_HOST;
+  return { name: secure ? '__Host-nv-session' : 'nv-session', secure };
+};
+const tokenOf = (c: Context): string | undefined => getCookie(c, cookieOf(c).name);
+
+/** Where a visit comes from. Behind the proxy, it is the proxy who knows. */
+function visitor(c: Context): string {
+  let address = '';
+  try {
+    address = getConnInfo(c).remote.address ?? '';
+  } catch { /* The tests come from nowhere. */ }
+  const near = !address || /^(?:::ffff:)?127\.|^::1$/.test(address);
+  const from = (PUBLIC_HOST && near && c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim()) || address;
+  // A house has a whole range of addresses of the new kind.
+  return from.includes(':') && !from.includes('.') ? from.split(':').slice(0, 4).join(':') : from;
 }
 
 const LARGEST_BOOK = 120 * 1024 * 1024;
 const LARGEST_COVER = 6 * 1024 * 1024;
 const BUSY = 'Hay trabajo en marcha en este libro. Espera a que termine o páralo antes de cambiar el índice.';
-const FOREVER = 'public, max-age=31536000, immutable';
+/** Kept by the browser of the reader, and by nobody on the way. */
+const FOREVER = 'private, max-age=31536000, immutable';
 /** The names this computer has for itself, as a browser writes them. */
 const HOME = /^(?:localhost|127\.0\.0\.1|\[?::1\]?)(?::\d+)?$/i;
 
-export function createApi({ library, producer, recorder, settings }: ApiOptions): Hono {
+export function createApi({ library, producer, recorder, settings, accounts, keys }: ApiOptions): Hono {
   const api = new Hono().basePath('/api');
 
   api.onError((error, c) => {
     if (error instanceof UnreadableBook) return c.json({ error: error.message }, 422);
+    if (error instanceof Refused) return c.json({ error: error.message }, error.status);
     console.error(error);
     return c.json({ error: 'Algo falló en el servidor. El detalle está en la terminal.' }, 500);
   });
@@ -44,6 +71,12 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
     return next();
   });
 
+  // Everything the reader has is behind this. Only the way in is outside.
+  api.use(async (c, next) => {
+    if (c.req.path !== '/api/session' && !accounts.allows(tokenOf(c))) return c.json({ error: 'Entra con tu usuario.' }, 401);
+    return next();
+  });
+
   const bookOf = (c: Context): BookInfo | undefined => library.get(c.req.param('id') ?? '');
   const chapterOf = (c: Context, book: BookInfo): number | null => {
     const n = Number(c.req.param('n'));
@@ -53,6 +86,36 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
     const value: unknown = await c.req.json().catch(() => null);
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   };
+
+  const session = (c: Context, user = accounts.who(tokenOf(c))): Response => c.json({ required: accounts.required(), user, users: accounts.names().length > 0 } satisfies SessionInfo);
+  const remember = (c: Context, { name, token }: { name: string; token: string }): Response => {
+    const cookie = cookieOf(c);
+    setCookie(c, cookie.name, token, { path: '/', httpOnly: true, sameSite: 'Strict', secure: cookie.secure, maxAge: DAYS * 86_400 });
+    return session(c, name);
+  };
+  /** Anyone can write here, so not much. */
+  const words = async (c: Context): Promise<(key: string) => string> => {
+    const size = Number(c.req.header('content-length') ?? NaN);
+    if (!(size <= 4096)) throw new Refused(400, 'No se entiende la petición.');
+    const sent = await body(c);
+    return key => (typeof sent[key] === 'string' ? sent[key] : '');
+  };
+  api.get('/session', c => session(c));
+  api.post('/session', async c => {
+    const said = await words(c);
+    if (!said('name').trim() || !said('password')) throw new Refused(400, 'Escribe tu usuario y tu contraseña.');
+    return remember(c, await accounts.enter(said('name'), said('password'), visitor(c)));
+  });
+  api.delete('/session', async c => {
+    await accounts.leave(tokenOf(c));
+    const { name, secure } = cookieOf(c);
+    deleteCookie(c, name, { path: '/', secure });
+    return session(c, null);
+  });
+  api.put('/session/password', async c => {
+    const said = await words(c);
+    return remember(c, await accounts.change(tokenOf(c), said('password'), said('next'), visitor(c)));
+  });
 
   api.get('/state', async c => c.json({ settings: settings.get(), providers: await surveyProviders(settings.get().custom), voices: recorder.voices } satisfies AppState));
   const change = async (c: Context, value: unknown): Promise<Response> => {
@@ -80,11 +143,33 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
       book.director = null;
       library.touch(book);
     }
+    await keys.set(keyOf(id as CustomId), null);
     return change(c, { custom: custom.filter(p => p.id !== id), ...(provider === id ? { provider: await bestProvider() } : {}) });
   });
 
-  api.get('/events', c =>
-    streamSSE(c, async stream => {
+  /** The page sends a key and never gets it back: `/state` only tells whether there is one. */
+  const keyed = (c: Context): { id: ProviderId; label: string; name: string } | null => {
+    const id = c.req.param('provider') as ProviderId, own = settings.get().custom.find(p => p.id === id), name = keyName(id);
+    return name && (own || !id.startsWith('custom-')) ? { id, name, label: own?.name ?? PROVIDERS[id as keyof typeof PROVIDERS].label } : null;
+  };
+  api.put('/keys/:provider', async c => {
+    const service = keyed(c);
+    if (!service) return c.notFound();
+    const key = cleanKey((await body(c)).key, service.name);
+    if (!(await acceptsKey(service.id, key, settings.get().custom))) return c.json({ error: `${service.label} no acepta esa clave. Comprueba que la has copiado entera y que sigue activa.` }, 400);
+    await keys.set(service.name, key);
+    return c.body(null, 204);
+  });
+  api.delete('/keys/:provider', async c => {
+    const service = keyed(c);
+    if (!service) return c.notFound();
+    await keys.set(service.name, null);
+    return c.body(null, 204);
+  });
+
+  api.get('/events', c => {
+    const token = tokenOf(c);
+    return streamSSE(c, async stream => {
       const queue: LibraryEvent[] = [];
       let wake = (): void => undefined;
       const stop = library.listen(event => {
@@ -99,7 +184,8 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
         wake();
       });
       await stream.writeSSE({ event: 'hello', data: '{}' });
-      while (!stream.aborted) {
+      // Whoever leaves, or loses the session, stops hearing.
+      while (!stream.aborted && accounts.allows(token)) {
         const event = queue.shift();
         if (event) await stream.writeSSE({ data: JSON.stringify(event) });
         else {
@@ -113,7 +199,9 @@ export function createApi({ library, producer, recorder, settings }: ApiOptions)
           if (!queue.length && !stream.aborted) await stream.writeSSE({ event: 'ping', data: '{}' });
         }
       }
-    }));
+      stop();
+    });
+  });
 
   api.get('/books', c => c.json(library.list()));
 

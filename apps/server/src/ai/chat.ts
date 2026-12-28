@@ -14,8 +14,8 @@ export interface ChatOptions {
   maxTokens: number;
   /** How much to think, and how this server wants to be told. */
   effort?: { level: Effort; as: 'reasoning' | 'reasoning_effort' };
-  /** Where the reader writes the key, when it is not in the file with that name. */
-  keyName?: string;
+  /** A server of the reader, with models as large as the computer allows. Without a key, it is one. */
+  home?: boolean;
 }
 
 /** The words of an error, without the JSON around them. */
@@ -45,6 +45,7 @@ export class ChatModel implements Model {
   readonly label: string;
   readonly small: boolean;
   private readonly options: ChatOptions;
+  private readonly home: boolean;
   /** Many models behind these servers cannot follow a schema, or think as much as they are told. */
   private structured = true;
   private thinking: boolean;
@@ -53,6 +54,7 @@ export class ChatModel implements Model {
 
   constructor(options: ChatOptions) {
     this.options = options;
+    this.home = options.home ?? !options.key;
     this.label = options.model;
     this.small = options.small;
     this.thinking = Boolean(options.effort);
@@ -83,12 +85,12 @@ export class ChatModel implements Model {
   }
 
   private tooLong(): ModelError {
-    const { service, model, key } = this.options;
-    return new ModelError('setup', `Lo que hay que leer no cabe en el contexto de «${model}». ${key ? 'Elige un modelo con más contexto.' : `Vuelve a cargarlo en ${service} con un contexto de 16.000 tokens o más.`}`);
+    const { service, model } = this.options;
+    return new ModelError('setup', `Lo que hay que leer no cabe en el contexto de «${model}». ${!this.home ? 'Elige un modelo con más contexto.' : `Vuelve a cargarlo en ${service} con un contexto de 16.000 tokens o más.`}`);
   }
 
   private async send<T>(question: Question<T>): Promise<Response> {
-    const { service, url, key, keyName, model, maxTokens, effort } = this.options, think = this.thinking ? effort : undefined;
+    const { service, url, key, model, maxTokens, effort } = this.options, think = this.thinking ? effort : undefined;
     let response: Response;
     try {
       response = await fetch(`${url}/chat/completions`, {
@@ -102,14 +104,14 @@ export class ChatModel implements Model {
           [this.limit]: think ? Math.min(Math.round(maxTokens / (1 - THOUGHT[think.level]) / 1000) * 1000, 48_000) : maxTokens,
           ...(think && (think.as === 'reasoning' ? { reasoning: { effort: think.level } } : { reasoning_effort: think.level })),
           // Small models make fewer mistakes when they are calm; some of the large ones do not accept it.
-          ...(key ? {} : { temperature: 0.4 }),
+          ...(this.home ? { temperature: 0.4 } : {}),
           messages: [{ role: 'system', content: question.system }, { role: 'user', content: question.prompt }],
           ...(this.structured ? { response_format: { type: 'json_schema', json_schema: { name: question.name, strict: true, schema: question.shape.json() } } } : {}),
         }),
       });
     } catch (error) {
       question.signal?.throwIfAborted();
-      throw new ModelError('setup', key ? `${service} no responde. Comprueba la conexión a internet.` : `${service} no responde en ${url}. Comprueba que sigue abierto y con su servidor activo.`);
+      throw new ModelError('setup', this.home ? `${service} no responde en ${url}. Comprueba que sigue abierto y con su servidor activo.` : `${service} no responde. Comprueba la conexión a internet.`);
     }
     if (response.ok) return response;
     const detail = reason(await response.text().catch(() => ''));
@@ -123,7 +125,7 @@ export class ChatModel implements Model {
       else throw new ModelError('setup', `${service} rechazó la petición (${response.status}): ${detail}`);
       return this.send(question);
     }
-    if (response.status === 401 || response.status === 403) throw new ModelError('setup', key || !keyName ? `${service} no acepta la clave. Revísala en el archivo .env.` : `${service} pide una clave. Escríbela en el archivo .env como ${keyName}.`);
+    if (response.status === 401 || response.status === 403) throw new ModelError('setup', key ? `${service} no acepta la clave. Revísala en Ajustes.` : `${service} pide una clave. Escríbela en Ajustes.`);
     if (response.status === 402) throw new ModelError('setup', `Tu cuenta de ${service} no tiene saldo.`);
     if (response.status === 429 || response.status >= 500) throw new ModelError('busy', `${service} está saturado (${response.status}). Prueba de nuevo en unos minutos.`);
     throw new ModelError('setup', `${service} rechazó la petición (${response.status}): ${detail}`);

@@ -5,6 +5,15 @@ export const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 /** The first one directs when none is chosen. */
 export const OPENROUTER_MODELS = ['deepseek/deepseek-v4.1-flash-1214', 'qwen/qwen4-35b-a3b'];
 
+/** False only when it says so. This question costs nothing. */
+export async function routerAccepts(key: string): Promise<boolean> {
+  try {
+    return (await fetch(`${OPENROUTER_URL}/key`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) })).status !== 401;
+  } catch {
+    return true;
+  }
+}
+
 interface RouterModel {
   id: string;
   /** Missing in the models that do not think. */

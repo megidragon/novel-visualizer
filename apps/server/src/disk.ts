@@ -6,9 +6,9 @@ import { setTimeout as wait } from 'node:timers/promises';
 const HELD = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
 /** Writing to a temporary file first means a crash never leaves half a book. */
-export async function save(file: string, data: string | Uint8Array): Promise<void> {
+export async function save(file: string, data: string | Uint8Array, mode?: number): Promise<void> {
   const draft = `${file}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(draft, data);
+  await writeFile(draft, data, { mode });
   // Windows does not replace a file while someone reads it, be it the player or an antivirus.
   for (let attempt = 1; attempt <= 5; attempt++) {
     try {

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import Anthropic from '@anthropic-ai/sdk';
 import { getCredentialsPath, loadConfig } from '@anthropic-ai/sdk/core/credentials';
 import type { Effort, Usage } from '@nv/core';
-import { env } from '../config.ts';
+import { env, written } from '../config.ts';
 import { ModelError, parseAnswer, type Answer, type Model, type Question } from './model.ts';
 
 export const CLAUDE_MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'];
@@ -24,10 +24,21 @@ export async function identity(): Promise<'key' | 'session' | null> {
   }
 }
 
+/** False only when it says so. Asking for the list of models costs nothing. */
+export async function claudeAccepts(apiKey: string): Promise<boolean> {
+  try {
+    await new Anthropic({ apiKey, maxRetries: 0, timeout: 8000 }).models.list({ limit: 1 });
+  } catch (error) {
+    return !(error instanceof Anthropic.AuthenticationError);
+  }
+  return true;
+}
+
 export class ClaudeApi implements Model {
   readonly label: string;
   readonly small = false;
-  private readonly client = new Anthropic({ maxRetries: 4 });
+  /** It finds by itself what is in the environment, but not what was written in the page. */
+  private readonly client = new Anthropic({ maxRetries: 4, apiKey: written.get('ANTHROPIC_API_KEY') });
   private readonly model: string;
   private readonly effort: Effort;
   /** Turned off when the API cannot work with our schema; the prompt describes the format anyway. */
@@ -96,7 +107,7 @@ export class ClaudeApi implements Model {
 }
 
 function translate(error: unknown, model: string): unknown {
-  if (error instanceof Anthropic.AuthenticationError) return new ModelError('setup', 'La API de Claude no acepta tu clave o tu sesión: revisa ANTHROPIC_API_KEY en el archivo .env, o repite «ant auth login».');
+  if (error instanceof Anthropic.AuthenticationError) return new ModelError('setup', 'La API de Claude no acepta tu clave o tu sesión: revisa la clave en Ajustes, o repite «ant auth login».');
   if (error instanceof Anthropic.PermissionDeniedError) return new ModelError('setup', `Tu cuenta de la API de Claude no tiene acceso a ${model}.`);
   if (error instanceof Anthropic.NotFoundError) return new ModelError('setup', `La API de Claude no conoce el modelo «${model}».`);
   if (error instanceof Anthropic.RateLimitError) return new ModelError('busy', 'La API de Claude pide ir más despacio. Prueba de nuevo en unos minutos.');

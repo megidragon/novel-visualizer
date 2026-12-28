@@ -486,6 +486,16 @@ export interface ProviderStatus {
   models: string[];
   /** The levels of the models that do not have them all. */
   efforts?: Record<string, Effort[]>;
+  /** For those reached with a key: whether there is one, and never which. `page` means that it was written in the settings. */
+  key?: { from: 'page' | 'file' | null };
+}
+
+/** Who is looking, and whether that matters. */
+export interface SessionInfo {
+  required: boolean;
+  user: string | null;
+  /** Without any, someone has to create the first one from the terminal. */
+  users: boolean;
 }
 
 export interface VoiceBankInfo {

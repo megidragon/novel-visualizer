@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
 import type { Settings } from '@nv/core';
+import { Accounts } from './accounts.ts';
 import { bestProvider } from './ai/index.ts';
 import { createApi } from './api.ts';
-import { changeSettings, defaultSettings, envProvider, HOST, LIBRARY_DIR, PORT, readSettings, WEB_DIR } from './config.ts';
+import { changeSettings, defaultSettings, envProvider, HOST, LIBRARY_DIR, PORT, PUBLIC_HOST, readSettings, WEB_DIR } from './config.ts';
 import { openDemo } from './demo/index.ts';
 import { read, save } from './disk.ts';
 import { sendFile } from './files.ts';
+import { Keys } from './keys.ts';
 import { Library } from './library.ts';
 import { Producer } from './producer.ts';
 import { openRecorder } from './voices/index.ts';
@@ -59,12 +61,12 @@ function builtApp(): Handler {
   });
 }
 
-const library = await Library.open(LIBRARY_DIR);
+const library = await Library.open(LIBRARY_DIR), keys = await Keys.open(LIBRARY_DIR);
 // The sample story comes only once: whoever deletes it does not want it back.
 const firstTime = !existsSync(settingsFile) && !library.list().length;
-const [recorder, settings] = await Promise.all([openRecorder(), openSettings()]);
+const [recorder, settings, accounts] = await Promise.all([openRecorder(), openSettings(), Accounts.open(LIBRARY_DIR, Boolean(PUBLIC_HOST))]);
 const producer = new Producer({ library, recorder, settings: () => settings.get() });
-const api = getRequestListener(createApi({ library, producer, recorder, settings }).fetch);
+const api = getRequestListener(createApi({ library, producer, recorder, settings, accounts, keys }).fetch);
 if (firstTime) {
   await save(settingsFile, '{}');
   await openDemo(library, producer);
@@ -87,6 +89,7 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 });
 server.listen(PORT, HOST, () => {
   console.log(`\n  Novel Visualizer: http://localhost:${PORT}\n`);
+  if (accounts.required() && !accounts.names().length) console.log('  Nadie puede entrar todavía. Crea un usuario con «npm run user -- nombre».\n');
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
