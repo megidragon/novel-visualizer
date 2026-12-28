@@ -38,6 +38,7 @@ Se elige en **Ajustes**, con su modelo y su esfuerzo, y se puede cambiar en cual
 | Opción | Qué necesita | A tener en cuenta |
 |---|---|---|
 | **Claude Code** | El comando `claude` instalado y con la sesión iniciada | Usa tu plan, sin claves |
+| **Claude Code o Codex, con tu token** | Claude Code, Codex u otro agente que use la terminal, en el equipo de cada persona | Vale también con la aplicación en un servidor, y no se instala nada. [Cómo se usa](#con-tu-token) |
 | **API de Claude** | `ant auth login`, o una clave | Se paga por uso |
 | **ChatGPT** | [Codex](https://developers.openai.com/codex) instalado y con la sesión iniciada, o `CODEX_API_KEY` en `.env` | Usa tu plan de ChatGPT |
 | **Gemini** | [Antigravity CLI](https://antigravity.google/docs/cli/headless) (`agy`) o [Gemini CLI](https://geminicli.com) (`gemini`) con la sesión iniciada, o `GEMINI_API_KEY` en `.env` | Las cuentas personales de Google [ya no funcionan en Gemini CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli). La clave solo vale con Gemini CLI |
@@ -60,6 +61,27 @@ En Windows, si instalas `ant` dentro de WSL, la aplicación solo encontrará esa
 Con la API de Claude se usa por defecto Claude Opus 5.6, que solo está disponible para organizaciones que conservan los datos 30 días. Si la tuya trabaja con retención cero, elige otro modelo en Ajustes. Cuando el modelo rechaza un fragmento por seguridad, la propia API lo pasa a otro, salvo con Haiku.
 
 Mientras ves un capítulo, el siguiente se va dirigiendo solo. Se puede apagar en Ajustes. La página de cada libro muestra cuántas consultas y cuántos tokens lleva gastados.
+
+### Con tu token
+
+Con la aplicación en un servidor, los programas de tu equipo quedan lejos. Para usarlos, cada persona tiene su token:
+
+1. Elige «Claude Code o Codex, con tu token» en el libro o en Ajustes y pulsa «Generar mi token».
+2. Copia el token y descarga la documentación, que está justo debajo.
+3. Dale las dos cosas a tu agente y pídele lo que quieras: «Dirige los tres próximos capítulos de este libro».
+
+El agente recoge cada encargo, lo resuelve y lo entrega. Las escenas van apareciendo, y las voces se graban en el servidor. También puedes pedir los capítulos en la página y que el agente recoja lo pendiente. Si se queda a medias, pídeselo otra vez y seguirá por el mismo encargo.
+
+- El token se ve tapado, y se puede mostrar y copiar siempre que haga falta. En Ajustes se genera otro, que deja sin valor al anterior, o se anula.
+- Solo sirve para la API de agentes: ver los libros y dirigir los que tengan elegida esta opción. No abre los ajustes ni las claves. Cambiar la contraseña no lo anula.
+- Como se puede volver a ver, se guarda sin cifrar en `library/tokens.json`.
+- Lo que gasta sale del plan de quien lo usa. La página solo cuenta las consultas.
+- Un libro que espera a su agente no retrasa a los demás, y su capítulo siguiente no se dirige solo.
+- Si nadie trae la respuesta en un día, o se reinicia la aplicación, hay que volver a pedir el capítulo.
+
+La documentación completa está en [apps/server/src/manual.ts](apps/server/src/manual.ts) y se descarga con la dirección de tu servidor ya puesta.
+
+Con `PUBLIC_URL`, la lista de IA solo muestra los programas que estén instalados en el servidor o en uso.
 
 ## Qué sabe dibujar
 
@@ -142,7 +164,7 @@ npm run user                   # quién puede entrar
 npm run user -- --remove ana   # la quita
 ```
 
-La contraseña se pide aparte y no se ve al escribirla. No hace falta reiniciar. Quien entra puede cambiar la suya y cerrar la sesión en Ajustes. Todos los usuarios comparten la misma biblioteca, las mismas claves y los mismos ajustes.
+La contraseña se pide aparte y no se ve al escribirla. No hace falta reiniciar. Quien entra puede cambiar la suya y cerrar la sesión en Ajustes. Todos los usuarios comparten la misma biblioteca, las mismas claves y los mismos ajustes; el token para agentes es de cada uno.
 
 Para publicarla en internet, ponla detrás de un proxy con HTTPS, como nginx, y escribe su dirección en `PUBLIC_URL`. Así nadie entra sin usuario, ni siquiera antes de crear el primero. El proxy debe conservar la cabecera `Host` y poner la dirección de cada visita en `X-Forwarded-For`: con ella se frena a quien prueba contraseñas.
 
@@ -150,6 +172,7 @@ Para publicarla en internet, ponla detrás de un proxy con HTTPS, como nginx, y 
 
 - Los libros, las escenas y las voces se guardan en `library/`, en tu equipo.
 - Solo sale el texto que se manda a la IA que hayas elegido. Con LM Studio o sin IA no sale nada.
+- Con tu token, el texto pasa por el equipo de tu agente y llega a la empresa que lo hace.
 - Los programas de otras empresas, como Codex o Grok Build, pueden guardar su propio historial de lo que se les pide.
 - El servidor solo atiende a este equipo, salvo que cambies `HOST` o pongas su dirección en `PUBLIC_URL`. De las contraseñas solo se guarda una huella de la que no se pueden sacar.
 - Cuando lee el navegador, se usa una voz instalada en el equipo. Si no hay ninguna de ese idioma, el navegador puede recurrir a una en línea.
