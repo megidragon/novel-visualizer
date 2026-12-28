@@ -1,4 +1,10 @@
-import type { AppState, ArtId, BookInfo, BookSummary, ChapterContent, ChapterInfo, CharacterDesign, Cover, CustomProvider, Director, LocationDesign, NarratorVoice, Settings } from '@nv/core';
+import type { AppState, ArtId, BookInfo, BookSummary, ChapterContent, ChapterInfo, CharacterDesign, Cover, CustomProvider, Director, LocationDesign, NarratorVoice, ProviderId, SessionInfo, Settings } from '@nv/core';
+
+/** The session ended. The page asks who is there instead of showing an error. */
+export class SignedOut extends Error {}
+
+let signedOut = (): void => undefined;
+export const onSignedOut = (listener: () => void): void => void (signedOut = listener);
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const raw = body instanceof FormData || body instanceof Blob;
@@ -14,6 +20,10 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   }
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => null);
+  if (response.status === 401 && url !== '/session') {
+    signedOut();
+    throw new SignedOut('Entra con tu usuario.');
+  }
   if (!response.ok) throw new Error((data as { error?: string } | null)?.error ?? `El servidor respondió con un error (${response.status}).`);
   return data as T;
 }
@@ -25,6 +35,13 @@ const after = <T>(send: () => Promise<T>): Promise<T> => choices.then(send);
 const at = (book: string, chapter?: number): string => `/books/${book}${chapter === undefined ? '' : `/chapters/${chapter}`}`;
 
 export const api = {
+  session: () => call<SessionInfo>('GET', '/session'),
+  enter: (name: string, password: string) => call<SessionInfo>('POST', '/session', { name, password }),
+  leave: () => call<SessionInfo>('DELETE', '/session'),
+  /** Closes the session everywhere else. */
+  changePassword: (password: string, next: string) => call<SessionInfo>('PUT', '/session/password', { password, next }),
+  /** It only goes in one direction: what comes back is whether there is one. Null forgets it. */
+  setKey: (provider: ProviderId, key: string | null) => call<void>(key === null ? 'DELETE' : 'PUT', `/keys/${provider}`, key === null ? undefined : { key }),
   state: () => call<AppState>('GET', '/state'),
   settings: (change: Partial<Settings>) => call<Settings>('PUT', '/settings', change),
   /** Adds a service, or changes the one with that id. */

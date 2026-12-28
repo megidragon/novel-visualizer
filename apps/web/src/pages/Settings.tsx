@@ -2,9 +2,10 @@ import type { CustomProvider } from '@nv/core';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { TopBar } from '../App.tsx';
 import { SKINS, skinVars } from '../look/skins.ts';
-import { ModelFields } from '../parts/ai.tsx';
+import { KeyField, ModelFields } from '../parts/ai.tsx';
 import { Button, Progress, Switch } from '../parts/controls.tsx';
-import { refreshState, removeProvider, saveProvider, saveSettings, useStore } from '../store.ts';
+import { api } from '../api.ts';
+import { attempt, come, refreshState, removeProvider, saveProvider, saveSettings, say, useStore } from '../store.ts';
 
 const LANGUAGE = new Intl.DisplayNames('es', { type: 'language' });
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -38,6 +39,7 @@ export function SettingsPage(): ReactNode {
             ))}
           </div>
           {!form && <div className="fields"><ModelFields director={settings} status={current} onChange={change => void saveSettings(change)} /></div>}
+          {!form && <KeyField key={settings.provider} status={current} />}
           {form ? <OwnProvider key={form === 'new' ? form : form.id} value={form === 'new' ? null : form} onClose={() => setForm(null)} /> : (
             <div className="row">
               <Button icon="plus" onClick={() => setForm('new')}>Añadir un proveedor</Button>
@@ -46,7 +48,6 @@ export function SettingsPage(): ReactNode {
               {own && <Button kind="quiet" icon="trash" onClick={() => { if (confirm(`¿Quitar «${own.name}»? Los libros que lo usan pasarán a la IA de Ajustes.`)) void removeProvider(own.id); }}>Quitarlo</Button>}
             </div>
           )}
-          <p className="hint">Las claves se escriben en el archivo <code>.env</code> del proyecto, y al volver a comprobar ya valen. El navegador nunca las recibe.</p>
         </section>
 
         <section>
@@ -62,8 +63,47 @@ export function SettingsPage(): ReactNode {
           ) : <p>No hay ninguna.</p>}
           <p className="hint">Para añadir más, deja cualquier voz de Piper (el <code>.onnx</code> y su <code>.onnx.json</code>) en la carpeta <code>models</code> y reinicia la aplicación. Cuantos más timbres, más variado será el reparto.</p>
         </section>
+
+        <Account />
       </main>
     </div>
+  );
+}
+
+/** Only where someone has to log in. */
+function Account(): ReactNode {
+  const user = useStore(s => s.session?.user), [open, setOpen] = useState(false), [saving, setSaving] = useState(false), [draft, setDraft] = useState({ now: '', next: '', again: '' });
+  if (!user) return null;
+  const close = (): void => { setDraft({ now: '', next: '', again: '' }); setOpen(false); };
+  const change = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (draft.next !== draft.again) return say('Las dos contraseñas nuevas no son iguales.', 'error');
+    setSaving(true);
+    const session = await attempt(api.changePassword(draft.now, draft.next));
+    setSaving(false);
+    if (!session) return;
+    come(session);
+    close();
+    say('Contraseña cambiada. Se ha cerrado la sesión en los demás dispositivos.');
+  };
+  const field = (key: keyof typeof draft, label: string): ReactNode => (
+    <label className="field"><span>{label}</span><input type="password" value={draft[key]} required minLength={key === 'now' ? undefined : 8} autoComplete={key === 'now' ? 'current-password' : 'new-password'} autoFocus={key === 'now'} onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))} /></label>
+  );
+  return (
+    <section>
+      <h2>Tu cuenta</h2>
+      <p>Has entrado como <b>{user}</b>.</p>
+      {open ? (
+        <form className="own" onSubmit={e => void change(e)}>
+          <input type="text" name="username" value={user} autoComplete="username" readOnly hidden />
+          <div className="fields">{field('now', 'Contraseña de ahora')}{field('next', 'Contraseña nueva')}{field('again', 'Repite la nueva')}</div>
+          <p className="hint">Ocho caracteres o más. Una frase de varias palabras es fácil de recordar y difícil de adivinar.</p>
+          <div className="row"><Button kind="main" type="submit" disabled={saving}>{saving ? 'Cambiando…' : 'Cambiarla'}</Button><Button onClick={close}>Cancelar</Button></div>
+        </form>
+      ) : (
+        <div className="row"><Button onClick={() => void attempt(api.leave()).then(session => session && come(session))}>Cerrar sesión</Button><Button onClick={() => setOpen(true)}>Cambiar la contraseña</Button></div>
+      )}
+    </section>
   );
 }
 
@@ -92,7 +132,7 @@ function OwnProvider({ value, onClose }: { value: CustomProvider | null; onClose
         {field('url', 'Dirección del servicio', 'https://ejemplo.com/v1')}
         {field('model', 'Modelo', 'El nombre que le da ese servicio')}
       </div>
-      <p className="hint">Vale cualquier servicio compatible con la API de OpenAI, en internet o en tu red, como Ollama. Si pide clave, al guardarlo verás con qué nombre escribirla en <code>.env</code>.</p>
+      <p className="hint">Vale cualquier servicio compatible con la API de OpenAI, en internet o en tu red, como Ollama. Si pide clave, podrás escribirla después de añadirlo.</p>
       <div className="row"><Button kind="main" type="submit" disabled={saving}>{value ? 'Guardar cambios' : 'Añadir y usar'}</Button><Button onClick={onClose}>Cancelar</Button></div>
     </form>
   );

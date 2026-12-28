@@ -46,6 +46,13 @@
 .shelf .shelf-add { display: grid; align-content: center; justify-items: center; gap: 6px; width: 108px; height: 120px; translate: none; margin-bottom: 9px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--line); font-size: 0.88rem; font-weight: 550; line-height: 1.25; text-align: center; }
 .shelf .shelf-add:hover { background: var(--field); translate: none; }
 
+.home-login { grid-template-rows: minmax(0, 1fr); }
+.home-login .front { padding-top: 24px; align-items: center; }
+.home-login form { display: grid; gap: 14px; margin-top: 1.4em; }
+.home-login .button { justify-self: start; margin-top: 4px; }
+.home-login .front-panel h1 { font-size: calc(clamp(2.1rem, 1.4rem + 2.2vw, 3.2rem) * var(--title-size)); }
+.login-trouble { font-weight: 600; }
+
 .home-empty { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 22px; padding: 0 var(--edge); }
 .home-empty .topbar { position: absolute; inset: 0 0 auto; }
 .home-empty h1 { max-width: 12ch; font-size: clamp(3rem, 9vw, 7.5rem); }
@@ -177,6 +184,9 @@
 .settings .fields { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .settings .fields:empty { display: none; }
 .own { display: grid; gap: 16px; padding: clamp(16px, 2.4vw, 24px); border-radius: min(var(--radius), 14px); background: color-mix(in oklab, var(--ink) 4%, var(--paper)); }
+.key { display: grid; gap: 12px; max-width: 540px; }
+.desk .key { margin-top: 12px; }
+.key > p:not(.hint) { font-weight: 550; }
 .voices li + li { margin-top: 4px; }
 
 /* ---- Narrow windows ---------------------------------------------- */
@@ -198,6 +208,8 @@
   .home { height: auto; min-height: 100dvh; }
   .home-stage { inset: 48px 0 auto; height: 52dvh; }
   .front { padding: calc(48px + 40dvh) 14px 58px; overflow: visible; }
+  .home-login .front { padding: calc(38dvh) 14px 24px; }
+  .home-login .home-stage { inset: 0 0 auto; height: 50dvh; }
   .home-still .front { flex-direction: column; padding-top: 84px; gap: 24px; }
   .repaint > p { right: auto; left: 0; padding-inline: var(--edge); }
   .front-cover { width: 190px; }

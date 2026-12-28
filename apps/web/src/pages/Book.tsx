@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { TopBar } from '../App.tsx';
 import { SKINS, skinVars } from '../look/skins.ts';
-import { ModelFields } from '../parts/ai.tsx';
+import { KeyField, ModelFields } from '../parts/ai.tsx';
 import { Button, Icon, IconButton, Progress, Select } from '../parts/controls.tsx';
 import { Cover } from '../parts/Cover.tsx';
 import { CharacterFields, PlaceFields, Slider } from '../parts/editors.tsx';
@@ -158,6 +158,7 @@ function Desk({ book }: { book: BookInfo }): ReactNode {
           <ModelFields director={director} status={director.status} onChange={choose} />
         </div>
         {director.status && !director.status.ready && <p className="desk-trouble" role="alert">{director.status.detail}.</p>}
+        {!director.status?.ready && <KeyField key={director.provider} status={director.status} />}
         <p className="hint">
           {book.director ? 'Elegida solo para este libro. ' : 'Es la de Ajustes. Lo que cambies aquí vale solo para este libro. '}
           {book.director && <button type="button" className="desk-link" onClick={() => choose(null)}>Usar la de Ajustes</button>}

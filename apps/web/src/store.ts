@@ -1,8 +1,8 @@
 /** What the server knows, kept up to date by its events. */
-import { summarize, type AppState, type BookInfo, type BookSummary, type ChapterInfo, type LibraryEvent, type Scene, type Settings } from '@nv/core';
+import { summarize, type AppState, type BookInfo, type BookSummary, type ChapterInfo, type LibraryEvent, type ProviderId, type Scene, type SessionInfo, type Settings } from '@nv/core';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { api } from './api.ts';
+import { api, onSignedOut, SignedOut } from './api.ts';
 
 export interface Notice {
   id: number;
@@ -11,6 +11,8 @@ export interface Notice {
 }
 
 interface Store {
+  /** Nothing until the server says who this is. */
+  session: SessionInfo | null;
   app: AppState | null;
   books: BookSummary[] | null;
   open: Record<string, BookInfo | undefined>;
@@ -18,7 +20,7 @@ interface Store {
   notices: Notice[];
 }
 
-export const useStore = create<Store>(() => ({ app: null, books: null, open: {}, online: true, notices: [] }));
+export const useStore = create<Store>(() => ({ session: null, app: null, books: null, open: {}, online: true, notices: [] }));
 const { setState, getState } = useStore;
 
 let notices = 0;
@@ -34,8 +36,25 @@ export async function attempt<T>(work: Promise<T>): Promise<T | undefined> {
   try {
     return await work;
   } catch (error) {
-    say(error instanceof Error ? error.message : String(error), 'error');
+    if (!(error instanceof SignedOut)) say(error instanceof Error ? error.message : String(error), 'error');
     return undefined;
+  }
+}
+
+/** Someone came in, or left: nothing of what was on the page is theirs. */
+export function come(session: SessionInfo): void {
+  const before = getState().session;
+  setState({ session, online: true, ...(before && before.user !== session.user ? { app: null, books: null, open: {} } : {}) });
+}
+onSignedOut(() => come({ required: true, user: null, users: true }));
+
+/** Asks who this is until the server answers. */
+export async function knock(): Promise<void> {
+  try {
+    come(await api.session());
+  } catch {
+    setState({ online: false });
+    setTimeout(() => void knock(), 1500);
   }
 }
 
@@ -63,7 +82,7 @@ let events: EventSource | null = null;
  * A browser opens at most six connections with a server, and listening takes one of them. A page that nobody
  * sees gives its own back, or the seventh one would wait for ever, and it catches up when it is seen again.
  */
-export function connect(): void {
+export function connect(): () => void {
   const follow = (): void => (document.hidden ? rest() : listen());
   document.addEventListener('visibilitychange', follow);
   // The browser keeps the pages that were left for a while, with everything they had open.
@@ -71,6 +90,12 @@ export function connect(): void {
   window.addEventListener('pageshow', follow);
   if (document.hidden) void attempt(refresh());
   else listen();
+  return () => {
+    document.removeEventListener('visibilitychange', follow);
+    window.removeEventListener('pagehide', rest);
+    window.removeEventListener('pageshow', follow);
+    rest();
+  };
 }
 
 function rest(): void {
@@ -96,9 +121,17 @@ function listen(): void {
     // Some browsers give up at the first refusal, and the server may only be starting again.
     if (events?.readyState !== EventSource.CLOSED) return;
     rest();
-    setTimeout(() => { if (!document.hidden) listen(); }, 1500);
+    setTimeout(async () => {
+      // The refusal may be for whoever is looking, and then this stops here.
+      const session = await api.session().catch(() => null);
+      if (session) come(session);
+      if (!document.hidden && !isOut(getState().session)) listen();
+    }, 1500);
   };
 }
+
+/** Whether the way in is what has to be shown. */
+export const isOut = (session: SessionInfo | null): boolean => Boolean(session?.required && !session.user);
 
 export const refreshState = async (): Promise<void> => {
   const app = await attempt(api.state());
@@ -115,6 +148,17 @@ function adopt(settings: Settings): void {
 export async function saveSettings(change: Partial<Settings>): Promise<void> {
   const settings = await attempt(api.settings(change));
   if (settings) adopt(settings);
+}
+
+/** Resolves to what is wrong with it, or to nothing. */
+export async function saveKey(provider: ProviderId, key: string | null): Promise<string> {
+  try {
+    await api.setKey(provider, key);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  await refreshState();
+  return '';
 }
 
 /** Resolves to the settings with it, or to nothing if something has to be corrected. */

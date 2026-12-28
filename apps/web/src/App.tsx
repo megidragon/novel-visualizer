@@ -3,10 +3,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { api } from './api.ts';
 import { IconButton, Progress } from './parts/controls.tsx';
-import { connect, dismiss, receive, say, useStore } from './store.ts';
+import { Login } from './pages/Login.tsx';
+import { connect, dismiss, isOut, knock, receive, say, useStore } from './store.ts';
 
 export function App(): ReactNode {
-  useEffect(connect, []);
+  const session = useStore(s => s.session), out = isOut(session), inside = session !== null && !out;
+  useEffect(() => void knock(), []);
+  useEffect(() => (inside ? connect() : undefined), [inside]);
+  if (!inside) return <div className="app">{out ? <Login /> : <div className="home home-empty"><Progress label="Abriendo" /></div>}<Notices /></div>;
   return (
     <DropZone>
       <Outlet />
