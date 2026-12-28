@@ -62,7 +62,7 @@ for (const program of ['codex', 'gemini', 'grok']) await install(program);
 Object.assign(process.env, { PATH: folder + path.delimiter + (process.env.PATH ?? ''), GEMINI_CLI_HOME: path.join(folder, 'home'), CODEX_HOME: path.join(folder, 'home'), CODEX_API_KEY: '', GEMINI_API_KEY: '', XAI_API_KEY: '', LOCALAPPDATA: folder });
 const { openModel, surveyProviders } = await import('../src/ai/index.ts');
 
-const open = async (provider: 'codex' | 'gemini' | 'grok', model: string, effort: 'low' | 'high' = 'low') => (await openModel({ provider, model, effort, voices: false, ahead: false, custom: [] }))!;
+const open = async (provider: 'codex' | 'gemini' | 'grok', model: string, effort: 'low' | 'high' = 'low') => (await openModel({ provider, model, effort, voices: false, ahead: false, context: null, custom: [] }))!;
 const question = (prompt: string, signal?: AbortSignal, onText?: (characters: number) => void) => ({ system: 'Dirige «esto».', prompt, shape: BookSurvey, name: 'x', signal, onText });
 const USAGE = { calls: 1, input: 100, output: 9 };
 

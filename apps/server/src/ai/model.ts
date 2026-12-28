@@ -1,11 +1,13 @@
 /** What every provider looks like from the inside. */
-import type { Shape, Usage } from '@nv/core';
+import type { Effort, Shape, Usage } from '@nv/core';
 import { readJson } from './json.ts';
 
 export interface Question<T> {
   /** Stable instructions: identical between calls, so providers can cache them. */
   system: string;
   prompt: string;
+  /** How many characters of the prompt, from its beginning, come again in the next question. */
+  shared?: number;
   shape: Shape<T>;
   /** Short name of the answer, for the providers that ask for one. */
   name: string;
@@ -25,6 +27,10 @@ export interface Model {
   readonly label: string;
   /** Small models get shorter instructions and shorter stretches of text. */
   readonly small: boolean;
+  /** Tokens that fit in a question with its answer, when it is known. */
+  readonly room?: number;
+  /** How much it thinks, when it can be told. */
+  readonly effort?: Effort;
   ask<T>(question: Question<T>): Promise<Answer<T>>;
 }
 

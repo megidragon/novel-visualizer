@@ -7,7 +7,7 @@
 import {
   ACCESSORIES, AGES, ARTS, BACKDROPS, BEARDS, BLUEPRINT_GUIDE, BookContents, BUILDS, BookSurvey, ChapterDirection, CULTURES, describeCatalog, EMOTIONS, FIGURES, FLORA, FX, HAIRS,
   HEADWEARS, HELD, LANDFORMS, LAYOUTS, MARKS, MOODS, MOVES, OUTFITS, plain, POSES, PROPS, REGISTERS, ROOMS, SHOTS, SPECIES, STRUCTURES, SURFACES, TIMES, TRAITS, WATERS, WEATHERS,
-  type ArtPlan, type Bible, type CharacterDesign, type Entry, type Line, type LocationDesign, type Scene,
+  type ArtId, type ArtPlan, type Bible, type CharacterDesign, type Entry, type Line, type LocationDesign, type Scene,
 } from '@nv/core';
 
 type Lists = [name: string, catalog: Record<string, Entry>][];
@@ -34,7 +34,7 @@ const DESIGN_PLACES = `Every place needs its own silhouette, light and colours: 
 export const surveySystem = (small: boolean): string => `You are the art director of an animated book. A procedural 3D engine performs a novel line by line while a voice reads it. The engine has no pictures: everything it shows is built from the vocabulary below, so your job is to choose well. You will read a sample of the book and decide how it looks from the first page to the last.
 
 # Style
-Each art style is a complete visual language, not a filter. Choose "now" for what this particular book is: its setting, its tradition, its tone, its narrator. Prefer the style that gives this book a face of its own over the safe choice. "memory", "dream" and "tale" must look clearly different from "now" and from each other, because the change of style is what tells the reader that reality has changed.
+Each art style is a complete visual language, not a filter. Choose "now" for what this particular book is: its tone, its narrator, its humour or its cruelty, and only then its setting and its tradition. The genre does not decide it: two novels about cultivation, or two gothic tales, should not look alike. Prefer the style that gives this book a face of its own over the safe choice. "memory", "dream" and "tale" must look clearly different from "now" and from each other, because the change of style is what tells the reader that reality has changed.
 
 # Characters
 List the people and creatures that matter, main ones first. ${DESIGN_PEOPLE}
@@ -58,25 +58,27 @@ export const chapterSystem = (small: boolean): string => `You are the director o
 
 Kinds of line: N narration, D dialogue, T thought, --- a break printed in the book. A + means that the line goes on in the same paragraph as the one before: a D+ after a short N+ is nearly always the same voice, and a D without + is nearly always somebody else.
 
+# Voices
+Listen to the conversation before you stage it, and say who speaks each D line and who thinks each T line, one by one and without leaving any out, also when the narrator interrupts a speech and it goes on two lines later. A name said in a line is usually the one spoken to, not the one who speaks. Whatever speaks without a body, such as a system or a voice in the head, is somebody too: species wisp. An N line between brackets may be the message of a system, and then it is that voice who says it: give it one like a D line.
+
 # Scenes
 Start a new scene when the place, the time or the layer of reality changes, typically every 15 to 60 lines. The first scene starts at the first line. If the stretch continues the previous scene, use the same place, time and register.
-- place: an id from the list you are given, or one you add in newPlaces.
+Coming back is a change too: when a memory, a dream or a legend ends, or the story returns to a place it had left, write another scene for what happens on the return, with its own cast and cues. A scene holds only what happens between its first line and the next scene.
+- place: an id from the list you are given, but only if it is really that place. A memory, a dream, a legend, another building, another room, or the roof and the garden of the same house are somewhere else: add them in newPlaces, looking the way the text says.
 - time, weather and mood: what the text says or implies. Let them move with the story.
 - register: "now" for the present of the story; "memory" for flashbacks; "dream" for dreams, visions and inner worlds; "tale" for a story told inside the story. Each one is drawn in another art style, so use them only when the text really leaves the present.
-- cast: who is physically there, where they stand and how they begin. Marks are as seen by the camera. Whoever arrives later starts "offstage": an act that gives them a mark brings them in, and an act with the mark "offstage" takes someone out.
-- props: only things of this scene that are not already part of the place.
-
-# Voices
-Say who speaks every D line, also when the narrator interrupts a speech and it goes on two lines later. Add T lines when you know whose thought it is.
+- cast: who is physically there, where they stand and how they are before the first line happens: whoever will rise, kneel or draw a weapon in the scene has not done it yet. In a story told in the first person, whoever tells it is one of them. Marks are as seen by the camera. Whoever arrives later starts "offstage": an act that gives them a mark brings them in, and an act with the mark "offstage" takes someone out.
+- props: what these lines mention and the place lacks, such as the throne someone sits on, the chest they open or the screen they look at. When many people watch, wait, work or march, add the prop crowd or troops, and keep the cast for those who say or do something of their own.
 
 # Cues
-Cues are the moments when something visible changes: someone enters, sits, strikes, bows or weeps, a thing is revealed, the tension turns. Write one every 2 to 5 lines.
-- acts: the pose, feeling, mark or object in hand of whoever changes: they draw the sword, light the lantern, open the letter. Listeners react too.
-- shot and on: only when you want a particular image. The engine covers ordinary talk by itself. Look for variety: the detail of a letter, a low angle of whoever dominates, a wide shot of someone alone.
-- fx: only for what the text shows, such as magic, blows, fire, light or thunder.
+A line takes from three to twelve seconds to read, and all that time the reader is looking at your stage: when nothing moves, it looks frozen. Go through the lines one by one, imagine actors performing them, and write a cue at every line where something can change: two of every three lines, more in the action, and never three in a row without one.
+- acts: what people do. Follow the verbs of the text: whoever gets up, turns, laughs, lowers their head, draws a sword, opens a letter or puts down a cup gets an act at that very line, with the new pose, feeling, mark or thing in hand. When the text describes, explains or remembers, show it in whoever lives it: they think, search, come closer, sit down, take what is mentioned, lose heart. In a conversation, whoever speaks changes with what they say and whoever listens reacts. Use the whole range of poses and feelings.
+- An act only says what is different from before. Repeating the pose or the feeling that someone already has shows nothing.
+- shot and on: only when you want a particular image. "on" is the id of somebody or something that is in the scene. The engine covers ordinary talk by itself. Look for variety: the detail of a letter, a low angle of whoever dominates, a wide shot of someone alone.
+- fx: only for what the text shows, such as magic, blows, fire, light, smoke or thunder.
 
 # New people and places
-Add to newCharacters whoever speaks or acts here and is not listed yet. ${DESIGN_PEOPLE}
+Add to newCharacters whoever speaks or acts here and is not listed yet, also those without a name. Somebody whose face is covered, or who does not say who they are, is a new character with a look of their own until the text reveals them: do not take them for somebody you know. The same person in another life, in another body or many years before is a new character too, with the age, the looks and the clothes of then, and it is they who are in the cast of that scene. ${DESIGN_PEOPLE}
 Add to newPlaces the places that are not listed yet. ${DESIGN_PLACES} Do not redefine what is already listed.
 ${small ? '' : `Add to newBuilds an object only when it matters and the prop list has nothing like it.\n${BLUEPRINT_GUIDE}\n`}
 # Vocabulary
@@ -119,11 +121,13 @@ export interface BookCard {
 const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English', fr: 'French', pt: 'Portuguese', it: 'Italian', de: 'German', ca: 'Catalan' };
 export const languageName = (code: string): string => LANGUAGES[code.slice(0, 2)] ?? code;
 
-export function surveyPrompt(book: BookCard, sample: string, chapters: readonly string[], names: readonly string[]): string {
+/** `shelf` is how the other books of whoever asks are drawn. */
+export function surveyPrompt(book: BookCard, sample: string, chapters: readonly string[], names: readonly string[], shelf: readonly ArtId[] = []): string {
   return [
     `BOOK: ${book.title}${book.author ? `, by ${book.author}` : ''}. Language: ${languageName(book.language)}.`,
     `CHAPTERS (${chapters.length}): ${chapters.slice(0, 40).join(' | ')}${chapters.length > 40 ? ' | …' : ''}`,
     names.length ? `NAMES THAT APPEAR MOST: ${names.join(', ')}` : '',
+    shelf.length ? `ON THE SAME SHELF there are already books drawn in: ${[...new Set(shelf)].join(', ')}. If another style suits this one as well, choose that one for "now".` : '',
     `SAMPLE\n${sample}`,
     'Now decide how this book looks. Answer with the JSON object only.',
   ].filter(Boolean).join('\n\n');
@@ -184,6 +188,8 @@ export interface Stretch {
   end: number;
   bible: Bible;
   previous: Scene | null;
+  /** It goes first because it is the same for every stretch of the chapter. */
+  story?: string;
 }
 
 export function chapterPrompt(stretch: Stretch): string {
@@ -192,6 +198,7 @@ export function chapterPrompt(stretch: Stretch): string {
   const { people, others, places, elsewhere } = relevant(bible, text.map(l => l.text).join(' '), previous);
   const numbered = text.map((line, i) => (line.kind === 'b' ? `${start + i} ---` : `${start + i} ${line.kind.toUpperCase()}${line.same ? '+' : ''} ${line.text}`)).join('\n');
   return [
+    stretch.story ?? '',
     `BOOK: ${book.title}${book.author ? `, by ${book.author}` : ''}. Language: ${languageName(book.language)}.${bible.logline ? ` ${bible.logline}` : ''}`,
     `ART: ${planLine(bible.arts)}`,
     `CHARACTERS\n${people.map(person).join('\n') || 'none yet'}${others.length ? `\nalso known: ${others.map(c => c.id).join(', ')}` : ''}`,

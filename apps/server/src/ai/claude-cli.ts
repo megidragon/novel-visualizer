@@ -27,8 +27,9 @@ interface StreamEvent {
 export class ClaudeCli implements Model {
   readonly label: string;
   readonly small = false;
+  readonly room = 200_000;
   private readonly model: string;
-  private readonly effort: Effort;
+  readonly effort: Effort;
 
   constructor(model: string, effort: Effort) {
     this.model = model;

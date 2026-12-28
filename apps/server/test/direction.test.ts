@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { toLines, type Line } from '@nv/core';
 import { ChatModel } from '../src/ai/chat.ts';
 import { readJson } from '../src/ai/json.ts';
-import { ModelError } from '../src/ai/model.ts';
+import { ModelError, parseAnswer, type Model } from '../src/ai/model.ts';
 import { emptyBible } from '../src/direct/bible.ts';
 import { directChapter, sampleBook, stretches, surveyBook } from '../src/direct/director.ts';
 import { scripted } from './scripted.ts';
@@ -89,6 +89,52 @@ test('a scene cut by the end of a stretch goes on in the next one', async () => 
   const second = scenes[0].beats[stretches(lines, 4200)[0][1]];
   assert.notEqual(second.shot, 'establishing');
   assert.ok(second.acts.some(act => act.who === 'vera') || !scenes[0].cast.some(c => c.who === 'vera' && c.pose !== 'sit'));
+});
+
+test('who speaks is told apart from the scenes, and each scene gets its own', async () => {
+  const lines = toLines(['—Buenas noches —dijo Vera.', '—No tan buenas.', 'Hace mil años, el rey habló.', '—¡Venid!', 'Vera suspiró.', '—¿Y después?']);
+  const said = lines.flatMap((line, i) => (line.kind === 'd' ? [i] : []));
+  const model = scripted(() => JSON.stringify({
+    newCharacters: ['Vera', 'Bruno', 'Rey'].map(name => ({ name })), newPlaces: [{ id: 'torre', name: 'La torre' }, { id: 'corte', name: 'La corte' }],
+    voices: ['vera', 'bruno', 'rey', 'vera'].map((who, i) => ({ line: said[i], who })),
+    // Not even in order.
+    scenes: [{ from: 5, place: 'torre', cast: [{ who: 'vera' }] }, { from: 0, place: 'torre', cast: [{ who: 'vera' }, { who: 'bruno' }] }, { from: 3, place: 'corte', register: 'tale', cast: [{ who: 'rey' }] }],
+  }));
+  const scenes = await directChapter({ book: card, chapter: 0, title: 'Uno', lines, bible: emptyBible(), previous: null, model });
+  assert.deepEqual(scenes.map(s => [s.place, s.beats.filter(b => b.kind === 'd').map(b => b.who)]), [['torre', ['vera', 'bruno']], ['corte', ['rey']], ['torre', ['vera']]]);
+});
+
+test('an answer that is cut short is asked for the rest', async () => {
+  const lines = chapter(60), last = lines.length - 1, asked: string[] = [], notices: string[] = [];
+  const cut = (scenes: (from: number) => object[]): Model => ({
+    label: 'corta', small: false,
+    ask: async question => {
+      const [, from] = /lines (\d+) to/.exec(question.prompt)!;
+      asked.push(from);
+      return parseAnswer(JSON.stringify({ newPlaces: [{ id: 'torre', name: 'La torre' }, { id: 'llano', name: 'El llano' }], scenes: scenes(Number(from)) }), question.shape, { calls: 1, input: 1, output: 1 }, asked.length === 1);
+    },
+  });
+  const direct = (model: Model) => directChapter({ book: card, chapter: 0, title: 'Uno', lines, bible: emptyBible(), previous: null, model }, { onNotice: m => notices.push(m) });
+  const whole = (scenes: { beats: { line: number }[] }[]): void => assert.deepEqual(scenes.flatMap(s => s.beats.map(b => b.line)), lines.map((_, i) => i));
+
+  // The last scene was half written: it is asked for again, from its beginning.
+  let scenes = await direct(cut(from => (from ? [{ from, place: 'llano', time: 'night' }] : [{ from: 0, place: 'torre' }, { from: 30, place: 'llano' }])));
+  whole(scenes);
+  assert.deepEqual([asked, scenes.map(s => [s.beats[0].line, s.place, s.time])], [['0', '30'], [[0, 'torre', 'afternoon'], [30, 'llano', 'night']]]);
+
+  // With a single scene, from the last thing that happened in it. And it is still one scene.
+  asked.length = 0;
+  scenes = await direct(cut(from => [{ from, place: 'torre', cues: from ? [] : [{ line: 4 }, { line: 21 }] }]));
+  whole(scenes);
+  assert.deepEqual([asked, scenes.length], [['0', '22'], 1]);
+
+  // What is hardly begun, or hardly missing, is not worth another question.
+  for (const line of [2, last - 1]) {
+    asked.length = 0;
+    whole(await direct(cut(from => [{ from, place: 'torre', cues: [{ line }] }])));
+    assert.equal(asked.length, 1);
+  }
+  assert.deepEqual(notices, []);
 });
 
 test('when the model declines or babbles the understudy directs, and the reader is told', async () => {

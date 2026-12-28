@@ -1,5 +1,5 @@
 /** Decides how each character sounds, starting from the few speakers installed. */
-import type { CharacterDesign, NarratorVoice } from '@nv/core';
+import { isWindow, type CharacterDesign, type NarratorVoice } from '@nv/core';
 import { fraction, type Effect } from './sound.ts';
 
 export interface Speaker {
@@ -43,7 +43,7 @@ export function castNarrator(speakers: readonly Speaker[], narrator: NarratorVoi
 
 export function castCharacter(character: CharacterDesign, speakers: readonly Speaker[], narrator: Voice): Voice {
   const own = fraction(character.id);
-  const [factor, effect] = CREATURES[character.species] ?? [1];
+  const [factor, effect] = CREATURES[isWindow(character) ? 'robot' : character.species] ?? [1];
   const target = PITCH[character.figure][character.age] * factor * 2 ** (character.pitch * 0.3 + (own - 0.5) * 0.16 - (character.height - 1) * 0.3);
   // Among the speakers that are about as close, a name always picks the same one.
   const ranked = speakers.map(speaker => ({ speaker, distance: Math.abs(octaves(target, speaker.pitch)) })).sort((a, b) => a.distance - b.distance);

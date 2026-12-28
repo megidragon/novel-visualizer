@@ -137,7 +137,7 @@ export async function findContents(book: BookCard, source: readonly SourceLine[]
   const rows = outline(source, model.small ? 900 : 500), pieces = windows(rows, model.small ? 7_000 : 45_000), starts: Start[] = [];
   for (const [i, piece] of pieces.entries()) {
     watcher.signal?.throwIfAborted();
-    const { chapters } = await insist(model, {
+    const { value: { chapters } } = await insist(model, {
       system: contentsSystem, shape: BookContents, name: 'book_contents', expected: Math.max(400, piece.length * 40),
       prompt: contentsPrompt({ book, known, rows: piece.map(row => row.text), part: i + 1, parts: pieces.length, found: starts.slice(-6) }),
     }, { ...watcher, onProgress: fraction => watcher.onProgress?.((i + fraction) / pieces.length) }, value => value.chapters.length > 0 || pieces.length > 1);

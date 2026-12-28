@@ -16,6 +16,8 @@ export async function routerAccepts(key: string): Promise<boolean> {
 
 interface RouterModel {
   id: string;
+  /** Tokens, with the answer. */
+  context_length?: number | null;
   /** Missing in the models that do not think. */
   reasoning?: { supported_efforts?: string[] | null };
 }
@@ -29,18 +31,25 @@ export const effortsIn = (models: readonly RouterModel[]): Efforts =>
     return has.length < EFFORTS.length ? [[id, has]] : [];
   }));
 
-let known: { at: number; efforts: Efforts } | null = null;
-let asking: Promise<Efforts> | null = null;
+interface Known {
+  efforts: Efforts;
+  rooms: Record<string, number>;
+}
+let known: (Known & { at: number }) | null = null;
+let asking: Promise<Known> | null = null;
 
 /** Nothing is certain without an answer, so every level is taken for good. */
-export function routerEfforts(url = OPENROUTER_URL): Promise<Efforts> {
-  if (known && Date.now() - known.at < 6 * 3600_000) return Promise.resolve(known.efforts);
+export const routerEfforts = async (): Promise<Efforts> => (await routerModels()).efforts;
+
+export function routerModels(url = OPENROUTER_URL): Promise<Known> {
+  if (known && Date.now() - known.at < 6 * 3600_000) return Promise.resolve(known);
   return (asking ??= (async () => {
     try {
       const response = await fetch(`${url}/models`, { signal: AbortSignal.timeout(4000) });
-      known = { at: Date.now(), efforts: effortsIn(((await response.json()) as { data: RouterModel[] }).data) };
+      const { data } = (await response.json()) as { data: RouterModel[] };
+      known = { at: Date.now(), efforts: effortsIn(data), rooms: Object.fromEntries(data.flatMap(m => (m.context_length ? [[m.id, m.context_length]] : []))) };
     } catch { /* The next time. */ }
     asking = null;
-    return known?.efforts ?? {};
+    return known ?? { efforts: {}, rooms: {} };
   })());
 }

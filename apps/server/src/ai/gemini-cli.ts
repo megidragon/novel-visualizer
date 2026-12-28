@@ -42,8 +42,9 @@ const BUDGET: Record<Effort, number> = { low: 1024, medium: 8192, high: 24_576 }
 export class GeminiCli implements Model {
   readonly label: string;
   readonly small = false;
+  readonly room = 1_000_000;
   private readonly model: string;
-  private readonly effort: Effort;
+  readonly effort: Effort;
 
   constructor(model: string, effort: Effort) {
     this.model = model;

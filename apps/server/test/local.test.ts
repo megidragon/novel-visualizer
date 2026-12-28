@@ -23,7 +23,7 @@ after(() => server.close());
 process.env.LMSTUDIO_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/`;
 const { openModel, surveyProviders } = await import('../src/ai/index.ts');
 const { ChapterDirection } = await import('@nv/core');
-const settings: Settings = { provider: 'lmstudio', model: 'gemma-4-e4b-it', effort: 'medium', voices: false, ahead: false, custom: [] };
+const settings: Settings = { provider: 'lmstudio', model: 'gemma-4-e4b-it', effort: 'medium', voices: false, ahead: false, context: null, custom: [] };
 const question = { system: 's', prompt: 'p', shape: ChapterDirection, name: 'x' };
 
 test('LM Studio: which model, and whether the long prompt fits in it', async () => {

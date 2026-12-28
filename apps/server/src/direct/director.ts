@@ -1,10 +1,11 @@
 /** Reads a book with a model and turns its answers into scenes. */
 import {
-  BookSurvey, ChapterDirection, guessNames, improviseDirection, improviseSurvey, mainCulture, rng, toScenes, type Act, type Bible, type Line, type Scene, type Shape, type Usage,
+  BookSurvey, ChapterDirection, finer, guessNames, improviseDirection, improviseSurvey, mainCulture, rng, toScenes, type Act, type ArtId, type Bible, type Context, type Line, type Scene, type Shape, type Usage,
 } from '@nv/core';
-import { ModelError, type Model } from '../ai/index.ts';
+import { ModelError, type Answer, type Model } from '../ai/index.ts';
 import { adopt, fillGaps, fromSurvey } from './bible.ts';
 import { chapterPrompt, chapterSystem, surveyPrompt, surveySystem, type BookCard } from './prompts.ts';
+import { tellStory, type Shelf } from './story.ts';
 
 export interface Watcher {
   signal?: AbortSignal;
@@ -18,7 +19,7 @@ export interface Watcher {
 const isSpanish = (language: string): boolean => !language || language.startsWith('es');
 
 /** Asks twice when the answer makes no sense; other troubles are left to the caller. */
-export async function insist<T>(model: Model, question: { system: string; prompt: string; shape: Shape<T>; name: string; expected: number }, watcher: Watcher, usable: (value: T) => boolean): Promise<T> {
+export async function insist<T>(model: Model, question: { system: string; prompt: string; shared?: number; shape: Shape<T>; name: string; expected: number }, watcher: Watcher, usable: (value: T) => boolean): Promise<Answer<T>> {
   for (let attempt = 0; ; attempt++) {
     try {
       const answer = await model.ask({
@@ -26,7 +27,7 @@ export async function insist<T>(model: Model, question: { system: string; prompt
         onText: characters => watcher.onProgress?.(Math.min(0.96, characters / question.expected)),
       });
       watcher.onUsage?.(answer.usage);
-      if (usable(answer.value)) return answer.value;
+      if (usable(answer.value)) return answer;
       throw new ModelError('answer', 'La IA respondió sin contenido.');
     } catch (error) {
       if (error instanceof ModelError && error.usage) watcher.onUsage?.(error.usage);
@@ -68,14 +69,14 @@ export function sampleBook(chapters: readonly (readonly Line[])[], budget: numbe
   return parts.join('\n\n');
 }
 
-export async function surveyBook(book: BookCard, titles: readonly string[], chapters: readonly (readonly Line[])[], model: Model | null, watcher: Watcher = {}): Promise<Bible> {
+export async function surveyBook(book: BookCard, titles: readonly string[], chapters: readonly (readonly Line[])[], model: Model | null, watcher: Watcher = {}, shelf: readonly ArtId[] = []): Promise<Bible> {
   const flat = chapters.flat();
   const improvised = (): Bible => fromSurvey(improviseSurvey(flat.slice(0, 1200), book.title, isSpanish(book.language)));
   if (!model) return improvised();
   try {
-    const survey = await insist(model, {
+    const { value: survey } = await insist(model, {
       system: surveySystem(model.small),
-      prompt: surveyPrompt(book, sampleBook(chapters, model.small ? 8_000 : 48_000), titles, guessNames(flat.slice(0, 9000)).slice(0, 24)),
+      prompt: surveyPrompt(book, sampleBook(chapters, model.small ? 8_000 : 48_000), titles, guessNames(flat.slice(0, 9000)).slice(0, 24), shelf),
       shape: BookSurvey, name: 'book_survey', expected: model.small ? 6_000 : 14_000,
     }, watcher, value => value.characters.length + value.places.length > 0);
     return fromSurvey(survey);
@@ -112,7 +113,8 @@ export function stretches(lines: readonly Line[], size: number): [start: number,
   return result;
 }
 
-const LONGEST = 140;
+/** Beats of a scene: about fifteen minutes. */
+const LONGEST = 200;
 
 /** When a stretch ends in the middle of a scene, the next one picks it up instead of cutting. */
 export function join(scenes: Scene[], next: Scene[]): Scene[] {
@@ -128,6 +130,7 @@ export function join(scenes: Scene[], next: Scene[]): Scene[] {
   }
   opening.acts = [...changes.filter(change => !opening.acts.some(act => act.who === change.who)), ...opening.acts].slice(0, 6);
   if (opening.shot === 'establishing') opening.shot = 'wide';
+  if (first.story) last.story = [last.story, first.story].filter(Boolean).join(' ');
   last.beats.push(...first.beats);
   for (const prop of first.props) if (last.props.length < 6 && !last.props.some(p => p.item === prop.item)) last.props.push(prop);
   const joined = [...scenes, ...next.slice(1)];
@@ -147,35 +150,84 @@ export interface ChapterJob {
   bible: Bible;
   previous: Scene | null;
   model: Model | null;
+  /** What it has to know of the story besides its lines. */
+  story?: { context: Context; shelf: Shelf };
+  /** It was directed before, and improvising all of it would be worse than leaving it as it is. */
+  again?: boolean;
 }
+
+/** Tokens for the story, once there is room for the instructions, the sheets, the lines and the answer. */
+function roomIn({ small, room = small ? 16_000 : 128_000 }: Model): number {
+  return Math.max(0, room - (small ? 11_000 : Math.min(60_000, room * 0.6)));
+}
+
+async function background({ story, chapter, model }: ChapterJob, pieces: number, watcher: Watcher): Promise<string> {
+  if (!story || !model) return '';
+  const { context, shelf } = story, { text, sent } = await tellStory(shelf, chapter, context, pieces > 1, roomIn(model));
+  const missing = Math.min(context.before, chapter) - sent.before + Math.min(context.after, shelf.titles.length - 1 - chapter) - sent.after;
+  if (missing > 0) watcher.onNotice?.(`En «${model.label}» no cabía todo el contexto: recibió enteros ${sent.before} de los capítulos anteriores y ${sent.after} de los siguientes.`);
+  return text;
+}
+
+/** Gives each scene the voices of its lines. */
+function hand({ voices, scenes }: ChapterDirection): void {
+  scenes.sort((a, b) => a.from - b.from);
+  for (const voice of voices) (scenes.findLast(scene => scene.from <= voice.line) ?? scenes[0]).voices.push(voice);
+}
+
+/**
+ * Where to go on from when the answer was cut short, or null if there is nothing to be done. The last scene arrived half
+ * written, so it is asked for again. If it is the only one, it goes on from the last thing that happened in it.
+ */
+function resume(direction: ChapterDirection, start: number, end: number): number | null {
+  const scenes = direction.scenes.filter(scene => scene.from < end), last = scenes[scenes.length - 1];
+  const from = scenes.length > 1 ? last.from : 1 + Math.max(...(last?.cues ?? []).map(cue => cue.line));
+  if (!(from - start >= FEWEST && end - from >= 2)) return null;
+  if (scenes.length > 1) direction.scenes = scenes.slice(0, -1);
+  return from;
+}
+/** Lines that an answer has to cover to be worth asking for the rest. */
+const FEWEST = 5;
 
 /** `onScenes` receives everything directed so far, so a reader can start watching before the chapter is finished. */
 export async function directChapter(job: ChapterJob, watcher: Watcher & { onScenes?: (scenes: Scene[]) => void } = {}): Promise<Scene[]> {
-  const { book, chapter, lines, bible, model } = job;
+  const { book, chapter, bible, model } = job;
   const spanish = isSpanish(book.language);
-  const pieces = stretches(lines, model ? (model.small ? 4_200 : 12_000) : 1_000_000);
-  let scenes: Scene[] = [];
-  for (const [i, [start, end]] of pieces.entries()) {
+  const { lines, at } = finer(job.lines);
+  const pieces = stretches(lines, model ? (model.small ? 4_200 : 12_000) : 1_000_000), planned = pieces.length;
+  const story = await background(job, pieces.length, watcher);
+  let scenes: Scene[] = [], failed = 0;
+  for (let i = 0; i < pieces.length; i++) {
     watcher.signal?.throwIfAborted();
+    const [start, end] = pieces[i];
     const inner: Watcher = { ...watcher, onProgress: fraction => watcher.onProgress?.((i + fraction) / pieces.length) };
     const improvise = (): ChapterDirection => improviseDirection(lines, start, end, bible, mainCulture(bible, lines.slice(start, end).map(l => l.text).join(' ')), spanish);
-    let direction: ChapterDirection;
+    let direction: ChapterDirection, rest: number | null = null;
     if (model) {
       try {
-        direction = await insist(model, {
+        const answer = await insist(model, {
           system: chapterSystem(model.small),
-          prompt: chapterPrompt({ book, chapterTitle: job.title, part: i + 1, parts: pieces.length, lines, start, end, bible, previous: scenes[scenes.length - 1] ?? job.previous }),
-          shape: ChapterDirection, name: 'chapter_direction', expected: lines.slice(start, end).reduce((sum, l) => sum + l.text.length, 0) * 1.1 + 1500,
+          prompt: chapterPrompt({ book, chapterTitle: job.title, part: i + 1, parts: pieces.length, lines, start, end, bible, previous: scenes[scenes.length - 1] ?? job.previous, story }),
+          ...(story && pieces.length > 1 ? { shared: story.length } : {}),
+          shape: ChapterDirection, name: 'chapter_direction', expected: lines.slice(start, end).reduce((sum, l) => sum + l.text.length, 0) * 1.6 + 1500,
         }, inner, value => value.scenes.length > 0);
+        direction = answer.value;
+        hand(direction);
+        if (answer.truncated) rest = resume(direction, start, end);
       } catch (error) {
-        if (!(error instanceof ModelError) || error.trouble === 'setup') throw error;
+        if (!(error instanceof ModelError) || error.trouble === 'setup' || (job.again && ++failed === planned)) throw error;
         watcher.onNotice?.(`${pieces.length > 1 ? `La parte ${i + 1} de ${pieces.length}` : 'Este capítulo'} se dirigió sin IA. ${error.message}`);
         direction = improvise();
       }
     } else direction = improvise();
+    if (rest !== null) pieces.splice(i, 1, [start, rest], [rest, end]);
     adopt(bible, direction);
     fillGaps(bible, direction, lines, spanish);
-    scenes = join(scenes, toScenes(lines, direction.scenes, bible, { chapter, firstIndex: scenes.length, start, end }));
+    const next = toScenes(lines, direction.scenes, bible, { chapter, firstIndex: scenes.length, start, end: rest ?? end });
+    // What is saved speaks of the lines of the book, which are the same whoever directs them.
+    for (const scene of next) for (const beat of scene.beats) beat.line = at[beat.line];
+    if (direction.synopsis && next.length) next[0].story = direction.synopsis;
+    scenes = join(scenes, next);
     watcher.onScenes?.(scenes);
     watcher.onProgress?.((i + 1) / pieces.length);
   }
