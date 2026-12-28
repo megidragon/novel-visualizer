@@ -31,6 +31,18 @@ Si no hay índice o está mal, «Hacerlo con IA» busca los capítulos con la IA
 
 Los capítulos se dirigen de uno en uno, o varios seguidos: escribe cuántos en «Próximos capítulos» y se van haciendo en orden.
 
+### Varias versiones del mismo capítulo
+
+«Dirigir de nuevo» no borra nada: guarda otra versión del capítulo, hasta 20. Para esa vez se puede elegir otra IA, otro modelo, otro esfuerzo u otro contexto. La nueva es la que se ve en cuanto está lista; si falla o la paras, se queda la que había.
+
+Lo que se hace a mano también es una versión, y dirigir de nuevo con una IA no la toca. Si retocas la que hizo una IA, el cambio se queda en esa misma versión.
+
+En la fila del capítulo eliges cuál se ve y puedes borrar las que no quieras. Debajo pone quién la dirigió, con qué contexto, cuántos tokens gastó y, con OpenRouter, cuánto costó. También se cambia de versión mientras se ve, sin perder el punto.
+
+### Nombre y portada
+
+«Cambiar el nombre o la portada», en la página del libro, cambia el título, el autor y la imagen. Se puede volver a la portada que traía el archivo.
+
 ## Quién dirige
 
 Se elige en **Ajustes**, con su modelo y su esfuerzo, y se puede cambiar en cualquier momento. En la página de cada libro se puede elegir otra solo para él: hará el índice y dirigirá sus capítulos.
@@ -73,16 +85,25 @@ Con la aplicación en un servidor, los programas de tu equipo quedan lejos. Para
 El agente recoge cada encargo, lo resuelve y lo entrega. Las escenas van apareciendo, y las voces se graban en el servidor. También puedes pedir los capítulos en la página y que el agente recoja lo pendiente. Si se queda a medias, pídeselo otra vez y seguirá por el mismo encargo.
 
 - El token se ve tapado, y se puede mostrar y copiar siempre que haga falta. En Ajustes se genera otro, que deja sin valor al anterior, o se anula.
-- Solo sirve para la API de agentes: ver los libros y dirigir los que tengan elegida esta opción. No abre los ajustes ni las claves. Cambiar la contraseña no lo anula.
+- Solo sirve para la API de agentes: ver tus libros y dirigir los que tengan elegida esta opción. No abre los ajustes, las claves ni los libros de otros. Cambiar la contraseña no lo anula.
 - Como se puede volver a ver, se guarda sin cifrar en `library/tokens.json`.
 - Lo que gasta sale del plan de quien lo usa. La página solo cuenta las consultas.
 - Un libro que espera a su agente no retrasa a los demás, y su capítulo siguiente no se dirige solo.
-- Lo que alguien haya dirigido a mano no se vuelve a dirigir sin preguntar antes.
+- Antes de dirigir de nuevo un capítulo hecho a mano, el agente te pregunta. Lo tuyo se guarda como otra versión.
 - Si nadie trae la respuesta en un día, o se reinicia la aplicación, hay que volver a pedir el capítulo.
 
 La documentación completa está en [apps/server/src/manual.ts](apps/server/src/manual.ts) y se descarga con la dirección de tu servidor ya puesta.
 
 Con `PUBLIC_URL`, la lista de IA solo muestra los programas que estén instalados en el servidor o en uso.
+
+### Cuánto sabe de la historia
+
+Para dirigir un capítulo, la IA recibe siempre sus líneas, las fichas de personajes y lugares y la última escena del anterior. Con eso basta muchas veces, pero no sabe qué ha pasado antes ni qué viene después. En «Contexto de la historia» se le puede dar más, para todo, para un libro o solo al dirigir de nuevo un capítulo:
+
+- **El capítulo entero y un resumen de lo anterior.** Un capítulo largo se dirige por partes, y así cada parte conoce las demás. El resumen sale de los capítulos que ya están dirigidos.
+- **Capítulos enteros antes y después.** Hasta 300 antes y 100 después.
+
+Con más contexto confunde menos a los personajes y entiende mejor cada escena, pero se gasta más: la página calcula cuántos tokens se añaden. Si no cabe todo en el modelo, entran los capítulos más cercanos y se avisa.
 
 ## Dirigir a mano
 
@@ -103,6 +124,8 @@ Después eliges una línea del guion, ves cómo queda y cambias lo que quieras:
 
 Casi todo se elige viendo la propia escena con cada opción. A los personajes también se los puede pulsar en la imagen, o arrastrar su nombre a otro sitio. Lo que hace cada uno sigue así hasta que lo cambies en otra línea.
 
+Lo hecho a mano es [una versión más del capítulo](#varias-versiones-del-mismo-capítulo). Se edita la que se está viendo, arriba se cambia de una a otra, y con «Empezar otra versión» se deja la de ahora como está.
+
 No hay que guardar: se guarda solo y se puede deshacer. El texto del libro no se pierde nunca, y lo que dejes de mostrar se queda en el guion por si lo quieres recuperar. Cuando llevas unos segundos sin cambiar nada, se graban las voces de las escenas que lo necesiten.
 
 Los personajes, los escenarios y los objetos nuevos se crean desde el editor o desde la página del libro. Los objetos se montan con piezas sencillas, como cajas, cilindros o siluetas dibujadas punto a punto, y también se puede partir de uno que ya exista.
@@ -112,15 +135,17 @@ Los personajes, los escenarios y los objetos nuevos se crean desde el editor o d
 | Parte | Qué hay |
 |---|---|
 | **Estilos** | 16: tinta china, acuarela, grabado, celuloide, papel recortado, plastilina, píxel, cine negro, cómic, vitral, neón, óleo, ukiyo-e, teatro de sombras, lápices de color y mosaico |
-| **Lugares** | 16 relieves, 32 tipos de edificio, 27 estancias, 26 plantas, 186 objetos, 23 suelos y 15 culturas |
+| **Lugares** | 16 relieves, 32 tipos de edificio, 27 estancias, 26 plantas, 199 objetos, 23 suelos y 15 culturas |
 | **Ambiente** | 17 momentos del día, 18 estados del tiempo, 14 atmósferas y 16 horizontes |
-| **Personajes** | 24 especies, 28 trajes, 20 peinados, 21 tocados, 17 complementos y 29 objetos para llevar en la mano |
+| **Personajes** | 24 especies, 28 trajes, 20 peinados, 21 tocados, 17 complementos y 33 objetos para llevar en la mano |
 | **Actuación** | 30 poses, 16 emociones y 18 efectos |
 | **Cámara** | 15 planos y 9 movimientos |
 
 Lo que no está en esas listas se puede montar con piezas simples: un artefacto raro, un monumento, una nave. Lo hace la IA cuando hace falta, o tú en el editor de objetos.
 
-Cada libro tiene un estilo principal y otros para los recuerdos, los sueños y los cuentos dentro del cuento. La aplicación entera cambia de aspecto con él.
+Si el texto habla de una multitud o de un ejército, el fondo se llena de gente vestida según el lugar. El «Sistema» de las novelas de fantasía es una ventana de luz que aparece cuando habla, y los espíritus aparecen y se desvanecen.
+
+Cada libro tiene un estilo principal y otros para los recuerdos, los sueños y los cuentos dentro del cuento. La aplicación entera cambia de aspecto con él. Al elegir el de un libro nuevo, la IA sabe cuáles tienen ya los demás de tu biblioteca, para que dos novelas del mismo género no se parezcan.
 
 ## Voces
 
@@ -174,7 +199,7 @@ En el editor:
 4. **Voces.** Se graba cada escena y se apunta cuándo empieza cada línea, para que la boca, el globo y la cámara vayan a la vez.
 5. **Escenario.** El navegador construye el lugar y los personajes con geometría propia, los anima y los pinta en el estilo elegido.
 
-Lo que se dirige a mano se guarda con la misma forma que lo que dirige la IA: escenas con sus anotaciones. Por eso un capítulo puede pasar de una a otra. Un capítulo hecho a mano solo se vuelve a dirigir con IA si lo pides, y antes se avisa de que se perderán los cambios.
+Lo que se dirige a mano se guarda con la misma forma que lo que dirige la IA: escenas con sus anotaciones. Por eso un capítulo que hizo una IA se puede retocar, y uno hecho a mano se puede volver a dirigir con IA, en otra versión.
 
 Si una respuesta llega incompleta o mal escrita, se aprovecha lo que sirve. Si no sirve nada, ese tramo se dirige por palabras clave y el espectáculo no se corta.
 
@@ -203,21 +228,38 @@ La configuración es opcional y está explicada en [.env.example](.env.example).
 
 ## Usuarios
 
-En tu equipo no hace falta entrar con usuario. En cuanto creas uno, la aplicación pide usuario y contraseña a todo el mundo:
+En tu equipo no hace falta entrar con usuario. En cuanto creas uno, para usar la aplicación hay que entrar, y sin usuario solo se ve la biblioteca pública:
 
 ```sh
 npm run user -- ana            # crea a «ana» o cambia su contraseña
 npm run user                   # quién puede entrar
+npm run user -- --admin ana    # ana también administra
 npm run user -- --remove ana   # la quita
 ```
 
-La contraseña se pide aparte y no se ve al escribirla. No hace falta reiniciar. Quien entra puede cambiar la suya y cerrar la sesión en Ajustes. Todos los usuarios comparten la misma biblioteca, las mismas claves y los mismos ajustes; el token para agentes es de cada uno.
+La contraseña se pide aparte y no se ve al escribirla. No hace falta reiniciar. Quien entra puede cambiar la suya y cerrar la sesión en Ajustes.
 
-Para publicarla en internet, ponla detrás de un proxy con HTTPS, como nginx, y escribe su dirección en `PUBLIC_URL`. Así nadie entra sin usuario, ni siquiera antes de crear el primero. El proxy debe conservar la cabecera `Host` y poner la dirección de cada visita en `X-Forwarded-For`: con ella se frena a quien prueba contraseñas.
+El primer usuario administra la aplicación: suyos son los libros que ya había, las claves del servidor y los programas instalados en él. Los demás tienen su propia biblioteca y sus propios ajustes, y dirigen a mano, con su propio agente, o con OpenRouter o la API de Claude y la clave que pone cada uno. Nadie gasta la de otro ni ve sus libros mientras no los publique. Quien no administra puede tener hasta 20 libros de 40 MB y 20 capítulos en cola.
+
+Quien administra puede dejar que cualquiera cree una cuenta, en Ajustes. Viene apagado.
+
+## Biblioteca pública
+
+Un libro se publica desde su página, en «Biblioteca pública», y desde ahí mismo se quita cuando se quiera. Hace falta haber creado algún usuario.
+
+- **Quien visita** ve los libros publicados sin entrar: los capítulos dirigidos y los que se dirijan después. No recibe el texto de los que están sin dirigir.
+- **Quien entra** puede dirigir su propia versión de cualquier capítulo, con su IA o a mano. No toca la de nadie, y se puede ocultar.
+- **Cada lector** elige qué versión prefiere, para todo el libro o capítulo a capítulo, y puede cambiarla a mitad de un capítulo.
+
+Al publicar se ve tu nombre de usuario. Si quitas el libro, las versiones de otros dejan de verse y vuelven si lo publicas otra vez; si lo borras, se borran con él. Publica solo libros que puedas compartir: tuyos, de dominio público o con permiso.
+
+## Publicarla en internet
+
+Ponla detrás de un proxy con HTTPS, como nginx, y escribe su dirección en `PUBLIC_URL`. Así nadie entra sin usuario, ni siquiera antes de crear el primero. El proxy debe conservar la cabecera `Host` y poner la dirección de cada visita en `X-Forwarded-For`: con ella se frena a quien prueba contraseñas.
 
 ## Privacidad
 
-- Los libros, las escenas y las voces se guardan en `library/`, en tu equipo.
+- Los libros, las escenas y las voces se guardan en `library/`, en tu equipo. Solo los ve quien los subió, salvo los que publique.
 - Solo sale el texto que se manda a la IA que hayas elegido. Con LM Studio o sin IA no sale nada.
 - Con tu token, el texto pasa por el equipo de tu agente y llega a la empresa que lo hace.
 - Los programas de otras empresas, como Codex o Grok Build, pueden guardar su propio historial de lo que se les pide.
