@@ -3,10 +3,11 @@
  *
  * Two lines of work run at the same time: one directs chapters in order, since
  * each one may introduce people the next one needs, and the other records the
- * voices of scenes as soon as their direction is final.
+ * voices of scenes as soon as their direction is final. A book directed by the
+ * agent of a reader has a line of its own, because it may take hours to come.
  */
 import { isPending, type BookInfo, type ChapterInfo, type Scene, type Settings, type Usage } from '@nv/core';
-import { ModelError, openModel, type Model } from './ai/index.ts';
+import { Agents, ModelError, openModel, type Model } from './ai/index.ts';
 import { findContents } from './direct/contents.ts';
 import { directChapter, surveyBook } from './direct/director.ts';
 import type { Library } from './library.ts';
@@ -37,9 +38,11 @@ export interface ProducerOptions {
   settings: () => Settings;
   /** Tests bring their own model. */
   open?: (settings: Settings) => Promise<Model | null>;
+  agents?: Agents;
 }
 
 export class Producer {
+  readonly agents: Agents;
   private readonly library: Library;
   private readonly recorder: Recorder;
   private readonly settings: () => Settings;
@@ -50,10 +53,12 @@ export class Producer {
   private takes: Take[] = [];
   /** Books whose chapters are being looked for. Nothing else can be done with them meanwhile. */
   private readonly indexing = new Map<BookInfo, AbortController>();
-  private directing = false;
+  /** The lines of work that are taken, and the books in them. */
+  private readonly lines = new Map<string, BookInfo>();
   private recording = false;
 
-  constructor({ library, recorder, settings, open = openModel }: ProducerOptions) {
+  constructor({ library, recorder, settings, open = openModel, agents = new Agents() }: ProducerOptions) {
+    this.agents = agents;
     this.library = library;
     this.recorder = recorder;
     this.settings = settings;
@@ -69,8 +74,34 @@ export class Producer {
   }
 
   /** Every book can have its own director. */
-  private directorOf(book: BookInfo): Settings {
+  directorOf(book: BookInfo): Settings {
     return { ...this.settings(), ...book.director };
+  }
+
+  private modelOf(book: BookInfo): Promise<Model | null> {
+    const director = this.directorOf(book);
+    if (director.provider !== 'agent') return this.open(director);
+    book.agent ??= { seen: null };
+    this.library.touch(book);
+    return Promise.resolve(this.agents.model(book.id));
+  }
+
+  /** Whether there is, or there will be, something to ask about this book. */
+  asks(book: BookInfo): boolean {
+    return this.indexing.has(book) || [...this.active].some(job => job.book === book && job.info.status !== 'voicing');
+  }
+
+  /** The agent of the reader came by. */
+  seen(book: BookInfo): void {
+    if (!book.agent) return;
+    book.agent = { seen: new Date().toISOString() };
+    this.library.touch(book);
+  }
+
+  private dismiss(book: BookInfo): void {
+    if (!book.agent || this.asks(book)) return;
+    delete book.agent;
+    this.library.touch(book);
   }
 
   /** Looks for the chapters again, with a model. If it does not work, the book stays as it was. */
@@ -86,7 +117,7 @@ export class Producer {
     };
     onProgress(0);
     try {
-      const model = await this.open(this.directorOf(book));
+      const model = await this.modelOf(book);
       if (!model) throw new ModelError('setup', 'Hace falta una IA para buscar los capítulos.');
       const card = { title: book.title, author: book.author, language: book.language };
       const { parts, left } = await findContents(card, await library.source(book), book.chapters.map(c => c.title), model, { signal, onProgress, onUsage: usage => this.spend(book, usage) });
@@ -101,6 +132,7 @@ export class Producer {
       this.indexing.delete(book);
       delete book.index.progress;
       library.touch(book);
+      this.dismiss(book);
     }
   }
 
@@ -126,6 +158,7 @@ export class Producer {
     delete job.info.progress;
     this.library.hold(job.book, job.chapter, null);
     this.library.touch(job.book);
+    this.dismiss(job.book);
   }
 
   /** Queues a chapter. Directing it again replaces what it had. */
@@ -136,7 +169,7 @@ export class Producer {
     job.info.status = 'queued';
     this.queue.push(job);
     this.library.touch(book);
-    void this.work();
+    this.work();
   }
 
   /** Queues the first chapters that are still to be directed. */
@@ -186,24 +219,31 @@ export class Producer {
     Object.assign(job.info, job.before);
   }
 
-  private async work(): Promise<void> {
-    if (this.directing) return;
-    this.directing = true;
+  /** Starts whatever can start now. */
+  private work(): void {
+    for (const job of [...this.queue]) {
+      const line = this.directorOf(job.book).provider === 'agent' ? `agent/${job.book.id}` : 'house';
+      if (this.lines.has(line) || [...this.lines.values()].includes(job.book)) continue;
+      this.queue = this.queue.filter(other => other !== job);
+      this.lines.set(line, job.book);
+      void this.run(job).finally(() => {
+        this.lines.delete(line);
+        this.work();
+      });
+    }
+  }
+
+  private async run(job: Job): Promise<void> {
     try {
-      for (let job = this.queue.shift(); job; job = this.queue.shift()) {
-        try {
-          await this.produce(job);
-        } catch (error) {
-          if (!job.abort.signal.aborted) this.fail(job, error);
-        } finally {
-          if (job.book.surveying) {
-            job.book.surveying = false;
-            this.library.touch(job.book);
-          }
-        }
-      }
+      await this.produce(job);
+    } catch (error) {
+      if (!job.abort.signal.aborted) this.fail(job, error);
     } finally {
-      this.directing = false;
+      if (job.book.surveying) {
+        job.book.surveying = false;
+        this.library.touch(job.book);
+      }
+      this.dismiss(job.book);
     }
   }
 
@@ -224,7 +264,8 @@ export class Producer {
     const { provider, model } = this.directorOf(job.book);
     this.queue = this.queue.filter(other => {
       const own = this.directorOf(other.book);
-      if (own.provider !== provider || own.model !== model) return true;
+      // Every book has its own agent.
+      if (own.provider !== provider || own.model !== model || (provider === 'agent' && other.book !== job.book)) return true;
       this.giveBack(other);
       return false;
     });
@@ -252,7 +293,7 @@ export class Producer {
 
     info.status = 'directing';
     watcher.onProgress(0);
-    const model = await this.open(settings);
+    const model = await this.modelOf(book);
     if (!book.bible) {
       book.surveying = true;
       library.touch(book);

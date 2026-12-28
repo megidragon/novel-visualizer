@@ -3,7 +3,8 @@
  * there is a user. With a public address somebody has to log in always, even if there are no users yet.
  *
  * Everyone shares the same library. Passwords are never kept, only what scrypt makes of them, and of a session
- * only its digest: whoever reads these files cannot come in with them.
+ * only its digest: whoever reads these files cannot come in with them. The tokens for the agents are the exception,
+ * because their owner can see them again, but they only open the counter where agents work.
  */
 import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
@@ -56,10 +57,13 @@ export class Accounts {
   private readonly failures = new Map<string, { times: number; until: number }>();
   private hashing: Promise<unknown> = Promise.resolve();
   private waiting = 0;
+  private readonly tokensFile: string;
+  private changing: Promise<unknown> = Promise.resolve();
 
   private constructor(folder: string, always: boolean, sessions: [string, Session][]) {
     this.usersFile = path.join(folder, 'users.json');
     this.sessionsFile = path.join(folder, 'sessions.json');
+    this.tokensFile = path.join(folder, 'tokens.json');
     this.always = always;
     this.sessions = new Map(sessions);
   }
@@ -182,8 +186,40 @@ export class Accounts {
 
   async remove(name: string): Promise<boolean> {
     const old = this.find(name);
-    if (old) await this.saveUsers(this.all().filter(u => u !== old));
-    return Boolean(old);
+    if (!old) return false;
+    // Whoever takes the name later does not get what was given to this one.
+    await this.setToken(old.name, false);
+    await this.saveUsers(this.all().filter(u => u !== old));
+    return true;
+  }
+
+  /** Read every time, because the command that takes users away writes it too. */
+  private async tokens(): Promise<[name: string, token: string][]> {
+    const saved = await read<unknown>(this.tokensFile, []);
+    return Array.isArray(saved) ? (saved as [string, string][]) : [];
+  }
+
+  /** What the agent of this user brings to come in. At home, where there are no users, the name is empty. */
+  async token(name: string): Promise<string | null> {
+    return (await this.tokens()).find(([owner]) => owner === name)?.[1] ?? null;
+  }
+
+  /** Makes another one, and the one before is worth nothing, or only takes it away. */
+  setToken(name: string, make = true): Promise<string | null> {
+    const work = this.changing.then(async () => {
+      const token = make ? `nv_${randomBytes(32).toString('base64url')}` : null, all = await this.tokens(), others = all.filter(([owner]) => owner !== name);
+      if (token || others.length < all.length) await save(this.tokensFile, JSON.stringify(token ? [...others, [name, token]] : others, null, 2), 0o600);
+      return token;
+    });
+    this.changing = work.catch(() => undefined);
+    return work;
+  }
+
+  /** Whether it is the token of someone who can still come in. */
+  async admits(token: string | undefined): Promise<boolean> {
+    if (!token) return false;
+    const sent = Buffer.from(digest(token)), owner = (await this.tokens()).find(([, own]) => timingSafeEqual(Buffer.from(digest(own)), sent))?.[0];
+    return owner !== undefined && (owner ? this.names().includes(owner) : !this.required());
   }
 
   private async saveUsers(users: User[]): Promise<void> {

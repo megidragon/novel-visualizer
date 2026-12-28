@@ -377,6 +377,8 @@ export interface BookInfo {
   /** Null until the book has been surveyed. */
   bible: Bible | null;
   surveying?: boolean;
+  /** While something waits for the agent of the reader: when it last came by, in ISO, or null if it has not come yet. */
+  agent?: { seen: string | null };
   narrator: NarratorVoice;
   usage: Usage;
 }
@@ -432,6 +434,7 @@ export interface ChapterContent {
 /** `effort`: whether it can be told how much to think. */
 export const PROVIDERS = {
   'claude-cli': { label: 'Claude Code', hint: 'Usa la sesión de Claude Code de este equipo', effort: true },
+  agent: { label: 'Claude Code o Codex, con tu token', hint: 'El agente de tu equipo, con tu plan y sin instalar nada: recoge el trabajo por la API', effort: false },
   'claude-api': { label: 'API de Claude', hint: 'Usa tu cuenta de la API de Anthropic, con sesión o con clave', effort: true },
   codex: { label: 'ChatGPT (Codex)', hint: 'Usa la sesión de Codex de este equipo, con tu plan de ChatGPT', effort: true },
   gemini: { label: 'Gemini de Google', hint: 'Usa Antigravity CLI o Gemini CLI, con tu cuenta de Google o con clave', effort: true },

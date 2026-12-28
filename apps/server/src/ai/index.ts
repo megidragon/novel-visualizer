@@ -10,6 +10,7 @@ import { findGrok, GROK_MODELS, GrokCli } from './grok-cli.ts';
 import { ModelError, type Model } from './model.ts';
 import { OPENROUTER_MODELS, OPENROUTER_URL, routerAccepts, routerEfforts } from './openrouter.ts';
 
+export { Agents } from './agent.ts';
 export { ModelError, type Answer, type Model, type Question } from './model.ts';
 
 const NO_IDENTITY = 'Falta la clave, o entrar con «ant auth login»', NO_KEY = 'Falta la clave', BAD_KEY = 'No acepta la clave';
@@ -80,6 +81,9 @@ export async function openModel(settings: Settings): Promise<Model | null> {
   switch (provider) {
     case 'none':
       return null;
+    case 'agent':
+      // It belongs to a book, and whoever produces the book opens it.
+      throw new ModelError('setup', 'Tu agente solo trabaja con un libro.');
     case 'claude-cli':
       return new ClaudeCli(model, effort);
     case 'codex':
@@ -144,6 +148,7 @@ export async function surveyProviders(custom: readonly CustomProvider[] = []): P
   const status = (id: keyof typeof PROVIDERS, ready: boolean, detail: string, models: string[] = []): ProviderStatus => ({ id, ...PROVIDERS[id], ready, detail, models, key: keyState(id) });
   return [
     status('claude-cli', findClaude() !== null, findClaude() ? installed : 'No encuentro el comando «claude»', CLI_MODELS),
+    status('agent', true, 'Siempre disponible'),
     status('claude-api', claude !== null, claude === 'key' ? 'Clave configurada' : claude ? 'Sesión iniciada con «ant auth login»' : NO_IDENTITY, CLAUDE_MODELS),
     status('codex', codex !== null, codex ? installed : 'No encuentro Codex en este equipo', chatgpt),
     {
@@ -161,5 +166,13 @@ export async function surveyProviders(custom: readonly CustomProvider[] = []): P
 /** First choice when the `.env` file does not name one. */
 export async function bestProvider(): Promise<ProviderId> {
   const status = await surveyProviders();
-  return status.find(s => s.ready)?.id ?? 'none';
+  // An agent does nothing until someone calls it.
+  return status.find(s => s.ready && s.id !== 'agent')?.id ?? 'none';
 }
+
+const PROGRAMS: readonly ProviderId[] = ['claude-cli', 'codex', 'gemini', 'grok'];
+
+/** In a server far from the reader, a program that is not installed is not something they can solve. */
+export const withoutPrograms = (list: ProviderStatus[], used: ReadonlySet<ProviderId>): ProviderStatus[] => list
+  .filter(p => p.ready || used.has(p.id) || !PROGRAMS.includes(p.id))
+  .map(p => (p.ready || !PROGRAMS.includes(p.id) ? p : { ...p, detail: `No está instalado en el servidor. Para usar el de tu equipo elige «${PROVIDERS.agent.label}»` }));

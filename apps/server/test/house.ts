@@ -14,12 +14,17 @@ import { Producer } from '../src/producer.ts';
 export const HOUSE = { voices: [], speaks: () => false, record: async () => null };
 
 export async function house({ folder, always = false }: { folder?: string; always?: boolean } = {}) {
+  let settle = async (): Promise<void> => undefined;
   if (!folder) {
     const made = (folder = await mkdtemp(path.join(tmpdir(), 'nv-house-')));
-    after(() => rm(made, { recursive: true, force: true }));
+    after(async () => {
+      await settle();
+      await rm(made, { recursive: true, force: true });
+    });
   }
   let now: Settings = { provider: 'none', model: '', effort: 'low', voices: false, ahead: false, custom: [] };
   const library = await Library.open(folder), accounts = await Accounts.open(folder, always), keys = await Keys.open(folder);
+  settle = () => library.settle();
   const producer = new Producer({ library, recorder: HOUSE, settings: () => now, open: async () => null });
   const api = createApi({ library, producer, recorder: HOUSE, accounts, keys, settings: { get: () => now, set: async value => (now = changeSettings(value, now)) } });
   /** Like a browser: with what it keeps, and saying where it comes from. */

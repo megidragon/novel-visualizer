@@ -1,18 +1,19 @@
 /** The HTTP interface: everything the web app can ask for. */
 import {
-  ArtPlan, CharacterDesign, LocationDesign, PROVIDERS, type AppState, type BookInfo, type ChapterContent, type CustomId, type LibraryEvent, type ProviderId, type SessionInfo, type Settings,
+  ArtPlan, CharacterDesign, isPending, LocationDesign, PROVIDERS, type AppState, type BookInfo, type ChapterContent, type CustomId, type LibraryEvent, type ProviderId, type SessionInfo, type Settings,
 } from '@nv/core';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { DAYS, Refused, type Accounts } from './accounts.ts';
-import { acceptsKey, bestProvider, surveyProviders } from './ai/index.ts';
+import { acceptsKey, bestProvider, ModelError, surveyProviders, withoutPrograms } from './ai/index.ts';
 import { addCustom, changeSettings, HOST, keyName, keyOf, PUBLIC_HOST } from './config.ts';
 import { openDemo } from './demo/index.ts';
 import { sendFile } from './files.ts';
 import { cleanKey, type Keys } from './keys.ts';
 import type { Library } from './library.ts';
+import { manual } from './manual.ts';
 import type { Producer } from './producer.ts';
 import { readBook, UnreadableBook } from './readers/index.ts';
 import type { Recorder } from './voices/index.ts';
@@ -47,6 +48,7 @@ function visitor(c: Context): string {
 
 const LARGEST_BOOK = 120 * 1024 * 1024;
 const LARGEST_COVER = 6 * 1024 * 1024;
+const LARGEST_ANSWER = 2 * 1024 * 1024;
 const BUSY = 'Hay trabajo en marcha en este libro. Espera a que termine o páralo antes de cambiar el índice.';
 /** Kept by the browser of the reader, and by nobody on the way. */
 const FOREVER = 'private, max-age=31536000, immutable';
@@ -71,9 +73,11 @@ export function createApi({ library, producer, recorder, settings, accounts, key
     return next();
   });
 
-  // Everything the reader has is behind this. Only the way in is outside.
+  // Everything the reader has is behind this. Only the way in is outside. Agents have a door of their own, and a token only opens that one.
   api.use(async (c, next) => {
-    if (c.req.path !== '/api/session' && !accounts.allows(tokenOf(c))) return c.json({ error: 'Entra con tu usuario.' }, 401);
+    if (/^\/api\/agent(?:\/|$)/.test(c.req.path)) {
+      if (!(await accounts.admits(/^Bearer +(\S+) *$/i.exec(c.req.header('authorization') ?? '')?.[1]))) return c.text('UNAUTHORIZED\nThis token is not valid. Stop here and ask the reader for theirs: it is in the settings of the application.\n', 401);
+    } else if (c.req.path !== '/api/session' && !accounts.allows(tokenOf(c))) return c.json({ error: 'Entra con tu usuario.' }, 401);
     return next();
   });
 
@@ -117,7 +121,87 @@ export function createApi({ library, producer, recorder, settings, accounts, key
     return remember(c, await accounts.change(tokenOf(c), said('password'), said('next'), visitor(c)));
   });
 
-  api.get('/state', async c => c.json({ settings: settings.get(), providers: await surveyProviders(settings.get().custom), voices: recorder.voices } satisfies AppState));
+  /* The token of whoever is looking. It can be seen as many times as they want. */
+  const owner = (c: Context): string => accounts.who(tokenOf(c)) ?? '';
+  const secret = (c: Context, token: string | null): Response => {
+    c.header('cache-control', 'no-store');
+    return c.json({ token });
+  };
+  api.get('/token', async c => secret(c, await accounts.token(owner(c))));
+  api.post('/token', async c => secret(c, await accounts.setToken(owner(c))));
+  api.delete('/token', async c => secret(c, await accounts.setToken(owner(c), false)));
+  api.get('/manual', c => {
+    const book = library.get(c.req.query('book') ?? ''), address = cookieOf(c).secure ? `https://${PUBLIC_HOST}` : `http://${c.req.header('host') ?? 'localhost'}`;
+    c.header('content-disposition', `attachment; filename="novel-visualizer-api${book ? `-${book.id}` : ''}.md"`);
+    c.header('content-type', 'text/markdown; charset=utf-8');
+    return c.body(manual(address, book));
+  });
+
+  /*
+   * What an agent sees. Its work is plain text, that it keeps in files with whatever it has at hand, and the first
+   * line always says what to do.
+   */
+  const isAgent = (book: BookInfo): boolean => producer.directorOf(book).provider === 'agent';
+  const noBook = (c: Context): Response => c.json({ error: 'No existe ese libro. La lista está en GET /books.' }, 404);
+  const sheet = (book: BookInfo): Record<string, unknown> => ({
+    id: book.id, title: book.title, author: book.author, language: book.language, agent: isAgent(book), waiting: isAgent(book) && producer.asks(book), pending: book.chapters.filter(isPending).length,
+  });
+  /** Whoever comes with a token spends their own plan, and never what this server pays. */
+  const elsewhere = (c: Context): Response => c.json({ error: `Este libro lo dirige otra IA. En su página hay que elegir «${PROVIDERS.agent.label}».` }, 409);
+  api.get('/agent/books', c => c.json(library.list().flatMap(({ id }) => library.get(id) ?? []).filter(book => book.format !== 'demo').map(sheet)));
+  api.get('/agent/books/:id', c => {
+    const book = bookOf(c);
+    return book ? c.json({ ...sheet(book), chapters: book.chapters.map(({ title, status, words, scenes }, i) => ({ number: i + 1, title, status, words, scenes: scenes.length })) }) : noBook(c);
+  });
+  api.post('/agent/books/:id/direct', async c => {
+    const book = bookOf(c);
+    if (!book) return noBook(c);
+    if (!isAgent(book)) return elsewhere(c);
+    const { count, chapters, again } = await body(c);
+    if (Array.isArray(chapters) && chapters.length && chapters.every(n => Number.isInteger(n) && book.chapters[n - 1])) for (const n of chapters as number[]) producer.direct(book, n - 1, again === true);
+    else if (chapters === undefined && Number.isInteger(count) && (count as number) > 0) producer.directNext(book, count as number);
+    else return c.json({ error: 'Hace falta {"count": 3} o {"chapters": [1, 2]}, con números de capítulos que existan.' }, 400);
+    return c.json(sheet(book), 202);
+  });
+  api.post('/agent/books/:id/index', c => {
+    const book = bookOf(c);
+    if (!book) return noBook(c);
+    if (!isAgent(book)) return elsewhere(c);
+    if (producer.works(book)) return c.json({ error: BUSY }, 409);
+    void producer.index(book);
+    return c.json(sheet(book), 202);
+  });
+  api.get('/agent/books/:id/task', async c => {
+    const book = bookOf(c);
+    if (!book) return noBook(c);
+    producer.seen(book);
+    const task = await producer.agents.next(book.id, () => isAgent(book) && producer.asks(book) && !c.req.raw.signal.aborted);
+    if (task) return c.text(`TASK ${task.id} ${task.guide}\n\n${task.prompt}\n`);
+    return isAgent(book) && producer.asks(book) ? c.text('WAIT\nThe next task is not ready yet. Ask again in a few seconds.\n') : c.text('DONE\nThere is nothing left to do.\n');
+  });
+  api.post('/agent/books/:id/tasks/:task', async c => {
+    const book = bookOf(c);
+    if (!book) return noBook(c);
+    if (!(Number(c.req.header('content-length') ?? NaN) <= LARGEST_ANSWER)) return c.text('REJECTED\nThe answer is too large, or its size is not declared.\n', 413);
+    producer.seen(book);
+    try {
+      if (producer.agents.answer(book.id, c.req.param('task'), await c.req.text())) return c.text('ACCEPTED\nAsk for the next task.\n');
+    } catch (error) {
+      if (error instanceof ModelError) return c.text(`REJECTED\n${error.message} Correct the file and send it again.\n`, 422);
+      throw error;
+    }
+    return c.text('GONE\nThat task is not waiting for an answer any more. Ask for the next one.\n', 409);
+  });
+  api.get('/agent/guides/:name', c => {
+    const guide = producer.agents.guide(c.req.param('name'));
+    return guide ? c.text(guide) : c.text('UNKNOWN\nThere is no such guide, or no task has needed it yet.\n', 404);
+  });
+
+  api.get('/state', async c => {
+    const providers = await surveyProviders(settings.get().custom);
+    const used = new Set([settings.get().provider, ...library.list().flatMap(({ id }) => library.get(id)?.director?.provider ?? [])]);
+    return c.json({ settings: settings.get(), providers: PUBLIC_HOST ? withoutPrograms(providers, used) : providers, voices: recorder.voices } satisfies AppState);
+  });
   const change = async (c: Context, value: unknown): Promise<Response> => {
     const now = await settings.set(value);
     library.emit({ type: 'settings', settings: now });

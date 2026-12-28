@@ -58,6 +58,7 @@ export class Library {
       delete book.index.progress;
       // Whatever was half done when the program closed starts over.
       book.surveying = false;
+      delete book.agent;
       for (const chapter of book.chapters) {
         delete chapter.progress;
         chapter.edition ??= 0;
