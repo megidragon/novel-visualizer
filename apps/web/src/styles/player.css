@@ -69,8 +69,8 @@
 .track { display: flex; align-items: center; gap: 16px; }
 .track-line { display: flex; flex: 1; gap: 3px; min-width: 0; }
 .track-line button { position: relative; flex: 1 1 0; min-width: 6px; height: 26px; }
-.track-line button::before, .track-line i, .track-more { content: ''; position: absolute; inset: 11px 0; border-radius: 2px; background: #fff5; transition: inset 0.15s; }
-.track-line i { background: #fff; transform-origin: left; }
+.track-line button::before, .track-line i, .track-more { content: ''; position: absolute; inset: 11px 0; border-radius: 2px; background: color-mix(in oklab, currentColor 33%, transparent); transition: inset 0.15s; }
+.track-line i { background: currentColor; transform-origin: left; }
 .track-line button:hover::before, .track-line button:hover i, .track-line button.on::before, .track-line button.on i { inset-block: 9px; }
 .track-more { position: relative; inset: auto; align-self: center; width: 60px; height: 4px; background: repeating-linear-gradient(90deg, #fff7 0 6px, #0000 6px 12px); animation: waiting 0.9s linear infinite; }
 @keyframes waiting { to { background-position: 12px 0; } }

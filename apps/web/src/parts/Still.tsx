@@ -12,33 +12,39 @@ export interface StillProps {
   width: number;
   height: number;
   alt?: string;
+  /** What is read when pointing at it: the style it is drawn in, unless it says something else or nothing (null). */
+  title?: string | null;
   className?: string;
   eager?: boolean;
+  /** Other pictures come first. */
+  late?: boolean;
 }
 
-export function Still({ bible, scene, beat = 0, art, width, height, alt = '', className = '', eager = false }: StillProps): ReactNode {
+export function Still({ bible, scene, beat = 0, art, width, height, alt = '', title = alt ? null : ARTS[art].label, className = '', eager = false, late = false }: StillProps): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
-  const [url, setUrl] = useState<string | null>(null);
+  // What has been seen before does not need to appear little by little.
+  const [seen] = useState(() => easel.glance({ bible, scene, beat, art, width, height })), [url, setUrl] = useState(seen);
   const [near, setNear] = useState(eager);
 
+  // What nobody is looking at does not have to be up to date.
   useEffect(() => {
     const element = ref.current;
-    if (near || !element) return;
-    const observer = new IntersectionObserver(entries => entries.some(e => e.isIntersecting) && setNear(true), { rootMargin: '240px' });
+    if (eager || !element) return;
+    const observer = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: '240px' });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [near]);
+  }, [eager]);
 
   useEffect(() => {
     if (!near) return;
     const abort = new AbortController();
     // The old picture stays until the new one is dry.
-    void easel.picture({ bible, scene, beat, art, width, height }, abort.signal).then(found => !abort.signal.aborted && setUrl(found));
+    void easel.picture({ bible, scene, beat, art, width, height }, abort.signal, late).then(found => !abort.signal.aborted && setUrl(found));
     return () => abort.abort();
-  }, [near, bible, scene, beat, art, width, height]);
+  }, [near, late, bible, scene, beat, art, width, height]);
 
   return (
-    <div ref={ref} className={`still ${url ? 'still-ready' : ''} ${className}`} style={{ '--still': SKINS[art].paper, aspectRatio: `${width} / ${height}` } as CSSProperties} title={alt ? undefined : ARTS[art].label}>
+    <div ref={ref} className={`still ${url ? 'still-ready' : ''} ${seen ? 'still-seen' : ''} ${className}`} style={{ '--still': SKINS[art].paper, aspectRatio: `${width} / ${height}` } as CSSProperties} title={title ?? undefined}>
       {url && <img src={url} alt={alt} width={width} height={height} draggable={false} />}
     </div>
   );

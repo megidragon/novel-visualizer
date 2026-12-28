@@ -57,7 +57,7 @@ h3 { font-size: calc(1.28rem * var(--title-size)); line-height: 1.15; }
 
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.5em; min-height: 44px; padding: 0.4em 1.15em;
-  border-radius: var(--radius); font-weight: 600; font-size: 1rem; line-height: 1.2; transition: background-color 0.15s, color 0.15s, translate 0.15s;
+  border-radius: var(--radius); font-weight: 600; font-size: 1rem; line-height: 1.2; text-decoration: none; transition: background-color 0.15s, color 0.15s, translate 0.15s;
 }
 .button:active:not(:disabled) { translate: 0 1px; }
 .button-main { background: var(--accent); color: var(--on-accent); }
@@ -119,6 +119,7 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--accent); }
 
 .still { position: relative; overflow: hidden; background: var(--still, var(--field)); }
 .still img { width: 100%; height: 100%; object-fit: cover; animation: develop 0.35s both; }
+.still-seen img { animation: none; }
 @keyframes develop { from { opacity: 0; } }
 
 .cover { position: relative; display: block; container-type: inline-size; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 2px 5px 5px 2px; background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px #0003, 0 8px 22px -8px #0006; }

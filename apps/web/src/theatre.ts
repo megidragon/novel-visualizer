@@ -2,7 +2,7 @@
  * The two stages of the app: one plays live wherever it is needed, and the
  * other paints pictures (portraits, storyboards, covers) out of sight.
  */
-import { needsOf, type ArtId, type Bible, type Scene } from '@nv/core';
+import { needsOf, type ArtId, type Beat, type Bible, type Scene } from '@nv/core';
 import type { Stage } from '@nv/stage';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
@@ -94,7 +94,7 @@ export function useStage(slot: RefObject<HTMLElement | null>, arts: readonly Art
 /* ------------------------------------------------------------------ */
 
 /** Change it when the engine draws differently, so that old pictures are painted again. */
-const LOOK = 1;
+const LOOK = 2;
 
 export interface Picture {
   bible: Bible;
@@ -108,6 +108,8 @@ export interface Picture {
 interface Order {
   key: string;
   picture: Picture;
+  /** It can wait until nobody asks for anything else. */
+  late: boolean;
   done: (url: string | null) => void;
 }
 
@@ -126,8 +128,11 @@ function digest(text: string): string {
 
 /** Only what can be seen in the picture takes part in its name. */
 function nameOf({ bible, scene, beat, art, width, height }: Picture): string {
-  const beats = scene.beats.slice(0, beat + 1).map(({ text: _text, ...rest }) => rest);
-  return digest(JSON.stringify([LOOK, ...needsOf(scene, bible), scene.id, scene.time, scene.weather, scene.mood, scene.cast, scene.props, beats, beat, art, width, height, devicePixelRatio]));
+  const seen = ({ text: _text, line: _line, hold: _hold, auto: _auto, ...rest }: Beat): Omit<Beat, 'text' | 'line' | 'hold' | 'auto'> => rest, now = seen(scene.beats[beat]);
+  const before = scene.beats.slice(0, beat).map(b => ({ ...seen(b), take: undefined }));
+  // A chair is there before anybody sits on it.
+  const marks = [...new Set(scene.beats.slice(beat + 1).flatMap(b => b.acts.flatMap(a => a.at ?? [])))].sort();
+  return digest(JSON.stringify([LOOK, ...needsOf(scene, bible), now.take === undefined ? [scene.id, beat] : [], scene.time, scene.weather, scene.mood, scene.cast, scene.props, before, now, marks, art, width, height, devicePixelRatio]));
 }
 
 class Easel {
@@ -140,15 +145,20 @@ class Easel {
   private rest = 0;
   private readonly album = 'caches' in globalThis ? caches.open('nv-pictures').catch(() => null) : Promise.resolve(null);
 
+  /** The address of a picture that has already been seen in this visit. */
+  glance(picture: Picture): string | null {
+    return this.known.size ? (this.known.get(nameOf(picture)) ?? null) : null;
+  }
+
   /** The address of a picture, painting it if nobody has done it before. */
-  async picture(picture: Picture, signal?: AbortSignal): Promise<string | null> {
+  async picture(picture: Picture, signal?: AbortSignal, late = false): Promise<string | null> {
     const key = nameOf(picture), known = this.known.get(key);
     if (known) return known;
     const saved = await (await this.album)?.match(`/pictures/${key}`);
     if (saved) return this.remember(key, await saved.blob());
     if (signal?.aborted) return null;
     return new Promise(resolve => {
-      const order: Order = { key, picture, done: resolve };
+      const order: Order = { key, picture, late, done: resolve };
       this.orders.push(order);
       signal?.addEventListener('abort', () => {
         this.orders = this.orders.filter(o => o !== order);
@@ -156,6 +166,11 @@ class Easel {
       });
       void this.work();
     });
+  }
+
+  private next(): Order | undefined {
+    const first = this.orders.findIndex(o => !o.late);
+    return this.orders.splice(Math.max(0, first), 1)[0];
   }
 
   private remember(key: string, blob: Blob): string {
@@ -170,7 +185,7 @@ class Easel {
     clearTimeout(this.rest);
     try {
       this.stage ??= new (await load()).Stage(document.createElement('canvas'), { density: 1.5, adapt: false });
-      for (let order = this.orders.shift(); order; order = this.orders.shift()) {
+      for (let order = this.next(); order; order = this.next()) {
         const { key, picture, done } = order, known = this.known.get(key);
         if (known) { done(known); continue; }
         try {
@@ -181,6 +196,7 @@ class Easel {
           console.error(error);
           done(null);
         }
+        live.stage?.excuse();
         // The page breathes between pictures.
         await new Promise(resolve => setTimeout(resolve, 12));
       }

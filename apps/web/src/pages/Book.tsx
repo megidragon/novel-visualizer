@@ -1,6 +1,6 @@
 /** The programme of a book: how it is drawn, who is in it, where it happens and what can be watched. */
-import { ARTS, ids, isPending, isWorking, REGISTERS, timeline, type ArtId, type Bible, type BookInfo, type ChapterInfo, type CharacterDesign, type Director, type LocationDesign, type ProviderStatus, type RegisterId, type Scene } from '@nv/core';
-import { portrait, view } from '@nv/stage/samples';
+import { ARTS, ids, isPending, isWorking, PROPS, REGISTERS, timeline, type ArtId, type Bible, type BookInfo, type BuildDesign, type ChapterInfo, type CharacterDesign, type Director, type LocationDesign, type ProviderStatus, type RegisterId, type Scene } from '@nv/core';
+import { portrait } from '@nv/stage/samples';
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api.ts';
@@ -8,10 +8,10 @@ import { TopBar } from '../App.tsx';
 import { SKINS, skinVars } from '../look/skins.ts';
 import { AgentNews, TokenField } from '../parts/agent.tsx';
 import { KeyField, ModelFields } from '../parts/ai.tsx';
+import { BuildSheet } from '../parts/BuildSheet.tsx';
 import { Button, Icon, IconButton, Progress, Select } from '../parts/controls.tsx';
 import { Cover } from '../parts/Cover.tsx';
-import { CharacterFields, PlaceFields, Slider } from '../parts/editors.tsx';
-import { Preview } from '../parts/Preview.tsx';
+import { CharacterSheet, display, PlaceSheet, viewOf } from '../parts/designs.tsx';
 import { Still } from '../parts/Still.tsx';
 import { telling } from '../parts/telling.ts';
 import { Title } from '../parts/Title.tsx';
@@ -43,8 +43,7 @@ function Programme({ book }: { book: BookInfo }): ReactNode {
         <Head book={book} />
         {bible && <ArtDirection book={book} bible={bible} />}
         <Chapters book={book} />
-        {bible && bible.characters.length > 0 && <Cast book={book} bible={bible} />}
-        {bible && bible.places.length > 0 && <Places book={book} bible={bible} />}
+        {bible && <><Cast book={book} bible={bible} /><Places book={book} bible={bible} /><Things book={book} bible={bible} /></>}
         <About book={book} />
       </main>
     </div>
@@ -71,7 +70,7 @@ function Head({ book }: { book: BookInfo }): ReactNode {
         {book.author && <p className="head-author">{book.author}</p>}
         <p className="head-logline">{bible?.logline || `${count(book.words)} palabras en ${book.chapters.length === 1 ? 'un capítulo' : `${count(book.chapters.length)} capítulos`}. Verla entera llevaría unas ${span((book.words / 150) * 60)}.`}</p>
         {done !== -1 ? (
-          <div className="row"><Button kind="main" icon="play" onClick={() => void navigate(`/ver/${book.id}/${start + 1}`)}>{mark && (mark.chapter || mark.scene || mark.beat) ? 'Seguir viendo' : 'Ver desde el principio'}</Button></div>
+          <div className="row"><Button kind="main" icon="play" onClick={() => void navigate(`/ver/${book.id}/${start + 1}`)}>{mark && (mark.chapter || mark.scene || mark.beat) ? 'Seguir viendo' : 'Ver desde el principio'}</Button><Link className="button button-plain" to={`/editar/${book.id}/${start + 1}`}><Icon id="pencil" size={18} /><span>Editar</span></Link></div>
         ) : busy !== -1 && book.agent ? (
           <div className="head-busy">
             <AgentNews book={book} />
@@ -86,7 +85,7 @@ function Head({ book }: { book: BookInfo }): ReactNode {
           </div>
         ) : (
           <>
-            <div className="row"><Button kind="main" disabled={book.index.progress !== undefined} onClick={() => void attempt(api.direct(book.id, 0))}>Empezar a dirigir</Button></div>
+            <div className="row"><Button kind="main" disabled={book.index.progress !== undefined} onClick={() => void attempt(api.direct(book.id, 0))}>Empezar a dirigir</Button><Link className="button button-plain" to={`/editar/${book.id}/1`}><Icon id="pencil" size={18} /><span>Dirigirlo a mano</span></Link></div>
             {director && (
               <p className="head-who">
                 {director.provider === 'none' ? 'Sin IA: el motor improvisará con lo que reconozca en el texto.' : director.provider === 'agent' ? 'Dirige tu Claude Code o tu Codex, con tu token.' : `Dirige ${director.status?.label ?? 'una IA que ya no está'}${director.model ? ` (${director.model})` : ''}.`}
@@ -228,19 +227,22 @@ const Chapter = memo(function Chapter({ book, bible, n, info, started, records, 
   const ref = useRef<HTMLLIElement>(null), near = useNear(ref), directed = info.scenes.length > 0;
   const scenes = useScenes(book, n, info, near && directed), { status } = info, name = info.title || `Capítulo ${n + 1}`;
   const length = scenes ? scenes.reduce((sum, s) => sum + timeline(s).duration, 0) : (info.words / 150) * 60;
-  const direct = (again = false): void => void attempt(api.direct(book, n, again));
+  const direct = (again = false): void => void attempt(api.direct(book, n, again)), editor = `/editar/${book}/${n + 1}`;
+  const again = (): void => { if (confirm(info.hand ? `«${name}» está dirigido a mano. ¿Dirigirlo de nuevo? Todo lo que se ha hecho en él se perderá.` : `¿Dirigir de nuevo «${name}»? Se perderán sus escenas y sus voces actuales.`)) direct(true); };
   return (
     <li ref={ref} className="chapter">
       <div className="chapter-line">
         <span className="chapter-number">{n + 1}</span>
         <h3>{directed ? <Link to={`/ver/${book}/${n + 1}`}>{name}</Link> : name}</h3>
-        <p>{directed && `${info.scenes.length} ${info.scenes.length === 1 ? 'escena' : 'escenas'}, `}{span(length)}</p>
+        <p>{directed && `${info.scenes.length} ${info.scenes.length === 1 ? 'escena' : 'escenas'}, `}{span(length)}{info.hand && ', a mano'}</p>
         <div className="row">
           {status === 'idle' && <Button disabled={locked} onClick={() => direct()}>Dirigir</Button>}
           {status === 'error' && <Button disabled={locked} onClick={() => direct(directed)}>Reintentar</Button>}
+          {!directed && (status === 'idle' || status === 'error') && <Link className="button button-plain" to={editor} title="Decidir tú quién habla, dónde ocurre y cómo se ve"><Icon id="pencil" size={18} /><span>A mano</span></Link>}
           {(status === 'queued' || status === 'directing') && <IconButton icon="stop" label={status === 'queued' ? 'Quitar de la cola' : 'Parar'} onClick={() => void attempt(api.stop(book, n))} />}
           {status === 'ready' && records && info.voiced < info.scenes.length && <Button disabled={locked} onClick={() => void attempt(api.voice(book, n))}>Grabar voces</Button>}
-          {status === 'ready' && directed && <IconButton icon="redo" label="Dirigir de nuevo" disabled={locked} onClick={() => { if (confirm(`¿Dirigir de nuevo «${name}»? Se perderán sus escenas y sus voces actuales.`)) direct(true); }} />}
+          {status === 'ready' && directed && <IconButton icon="redo" label="Dirigir de nuevo" disabled={locked} onClick={again} />}
+          {directed && status !== 'queued' && status !== 'directing' && <Link className="icon-button" to={editor} aria-label={`Editar ${name}`} title="Editar a mano"><Icon id="pencil" /></Link>}
           {directed && <Link className="icon-button chapter-play" to={`/ver/${book}/${n + 1}`} aria-label={`Ver ${name}`} title="Ver"><Icon id="play" /></Link>}
         </div>
       </div>
@@ -289,18 +291,21 @@ function Storyboard({ book, n, bible, scenes, expected }: { book: string; n: num
 /* ------------------------------------------------------------------ */
 
 const ONCE = 24;
+/** What is being edited does not exist yet. */
+const NEW = '';
 
 function Cast({ book, bible }: { book: BookInfo; bible: Bible }): ReactNode {
   const [editing, setEditing] = useState<string | null>(null), [all, setAll] = useState(false);
   const shown = all ? bible.characters : bible.characters.slice(0, ONCE), who = bible.characters.find(c => c.id === editing);
   return (
     <section>
-      <h2>Reparto</h2>
+      <header className="shelf-head"><h2>Reparto</h2><Button icon="plus" onClick={() => setEditing(NEW)}>Nuevo personaje</Button></header>
+      {!shown.length && <p className="hint">Todavía no hay nadie. Aparecerán al dirigir los capítulos, y también puedes crearlos tú.</p>}
       <ul className="cast">
         {shown.map(c => <li key={c.id}><Portrait bible={bible} design={c} onOpen={() => setEditing(c.id)} /></li>)}
       </ul>
       {shown.length < bible.characters.length && <Button onClick={() => setAll(true)}>Ver los {bible.characters.length}</Button>}
-      {who && <CharacterEditor key={who.id} book={book.id} bible={bible} design={who} onClose={() => setEditing(null)} />}
+      {(who || editing === NEW) && <CharacterSheet key={editing} book={book.id} bible={bible} design={who} onClose={() => setEditing(null)} />}
     </section>
   );
 }
@@ -340,17 +345,16 @@ function Places({ book, bible }: { book: BookInfo; bible: Bible }): ReactNode {
   const shown = all ? bible.places : bible.places.slice(0, ONCE), place = bible.places.find(p => p.id === editing);
   return (
     <section>
-      <h2>Escenarios</h2>
+      <header className="shelf-head"><h2>Escenarios</h2><Button icon="plus" onClick={() => setEditing(NEW)}>Nuevo escenario</Button></header>
+      {!shown.length && <p className="hint">Todavía no hay ninguno. Aparecerán al dirigir los capítulos, y también puedes crearlos tú.</p>}
       <ul className="places">
         {shown.map(p => <li key={p.id}><PlaceCard bible={bible} design={p} scene={seen[p.id]} onOpen={() => setEditing(p.id)} /></li>)}
       </ul>
       {shown.length < bible.places.length && <Button onClick={() => setAll(true)}>Ver los {bible.places.length}</Button>}
-      {place && <PlaceEditor key={place.id} book={book.id} bible={bible} design={place} scene={seen[place.id]} onClose={() => setEditing(null)} />}
+      {(place || editing === NEW) && <PlaceSheet key={editing} book={book.id} bible={bible} design={place} scene={place && seen[place.id]} art={place && (seen[place.id]?.art ?? bible.arts[seen[place.id]?.register ?? 'now'])} onClose={() => setEditing(null)} />}
     </section>
   );
 }
-
-const viewOf = (place: LocationDesign, scene: Scene | undefined): Scene => view(place, scene ? { time: scene.time, weather: scene.weather, mood: scene.mood } : {});
 
 const PlaceCard = memo(function PlaceCard({ bible, design, scene, onOpen }: { bible: Bible; design: LocationDesign; scene: Scene | undefined; onOpen: () => void }): ReactNode {
   const picture = useMemo(() => viewOf(design, scene), [design, scene?.id]);
@@ -362,60 +366,30 @@ const PlaceCard = memo(function PlaceCard({ bible, design, scene, onOpen }: { bi
   );
 }, (a, b) => a.design === b.design && a.scene?.id === b.scene?.id && a.bible.arts === b.bible.arts);
 
-function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }): ReactNode {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => ref.current?.showModal(), []);
+/** The objects that only this book has. */
+function Things({ book, bible }: { book: BookInfo; bible: Bible }): ReactNode {
+  const [editing, setEditing] = useState<string | null>(null), { builds } = bible, thing = builds.find(b => b.id === editing);
   return (
-    <dialog ref={ref} className="dialog" aria-label={title} onClose={onClose} onPointerDown={e => { if (e.target === ref.current) onClose(); }}>
-      {children}
-    </dialog>
+    <section>
+      <header className="shelf-head"><h2>Objetos propios</h2><Button icon="plus" onClick={() => setEditing(NEW)}>Nuevo objeto</Button></header>
+      {!builds.length && <p className="hint">Los escenarios ya disponen de {Object.keys(PROPS).length} objetos. Aquí van los que solo existen en este libro, y se construyen con piezas sencillas.</p>}
+      <ul className="cast">
+        {builds.map(b => <li key={b.id}><ThingCard bible={bible} design={b} onOpen={() => setEditing(b.id)} /></li>)}
+      </ul>
+      {(thing || editing === NEW) && <BuildSheet key={editing} book={book.id} bible={bible} design={thing} onClose={() => setEditing(null)} />}
+    </section>
   );
 }
 
-function CharacterEditor({ book, bible, design, onClose }: { book: string; bible: Bible; design: CharacterDesign; onClose: () => void }): ReactNode {
-  const [draft, setDraft] = useState(design), [saving, setSaving] = useState(false);
-  const world = useMemo(() => ({ ...bible, characters: [draft] }), [bible, draft]), scene = useMemo(() => portrait(draft, { shot: 'full' }), [draft]);
-  const save = async (): Promise<void> => {
-    setSaving(true);
-    if (await attempt(api.character(book, design.id, draft))) { say(`${draft.name} se verá así en todas sus escenas.`); onClose(); }
-    setSaving(false);
-  };
+const ThingCard = memo(function ThingCard({ bible, design, onOpen }: { bible: Bible; design: BuildDesign; onOpen: () => void }): ReactNode {
+  const scene = useMemo(() => display(design.id, design.kind === 'landmark'), [design]);
   return (
-    <Dialog title={design.name} onClose={onClose}>
-      <Preview bible={world} scene={scene} art={bible.arts.now} />
-      <div className="dialog-side">
-        <header><h2>{design.name}</h2><IconButton icon="close" label="Cerrar" onClick={onClose} /></header>
-        {design.role && <p>{design.role}</p>}
-        <CharacterFields value={draft} onChange={change => setDraft(d => ({ ...d, ...change }))} />
-        <div className="fields">
-          <Slider label="Voz: grave o aguda" value={draft.pitch} min={-1} max={1} step={0.1} onChange={pitch => setDraft(d => ({ ...d, pitch }))} />
-          <Slider label="Voz: pausada o rápida" value={draft.pace} min={-1} max={1} step={0.1} onChange={pace => setDraft(d => ({ ...d, pace }))} />
-        </div>
-        <footer className="row"><Button kind="main" disabled={saving || draft === design} onClick={() => void save()}>Guardar cambios</Button><Button onClick={() => setDraft(design)} disabled={draft === design}>Deshacer</Button></footer>
-      </div>
-    </Dialog>
+    <button type="button" onClick={onOpen}>
+      <Still bible={bible} scene={scene} art={bible.arts.now} width={220} height={220} />
+      <b>{design.name}</b>
+    </button>
   );
-}
-
-function PlaceEditor({ book, bible, design, scene, onClose }: { book: string; bible: Bible; design: LocationDesign; scene: Scene | undefined; onClose: () => void }): ReactNode {
-  const [draft, setDraft] = useState(design), [saving, setSaving] = useState(false);
-  const world = useMemo(() => ({ ...bible, places: [draft] }), [bible, draft]), picture = useMemo(() => viewOf(draft, scene), [draft, scene]);
-  const save = async (): Promise<void> => {
-    setSaving(true);
-    if (await attempt(api.place(book, design.id, draft))) { say(`${draft.name} se verá así en todas sus escenas.`); onClose(); }
-    setSaving(false);
-  };
-  return (
-    <Dialog title={design.name} onClose={onClose}>
-      <Preview bible={world} scene={picture} art={scene?.art ?? bible.arts[scene?.register ?? 'now']} />
-      <div className="dialog-side">
-        <header><h2>{design.name}</h2><IconButton icon="close" label="Cerrar" onClick={onClose} /></header>
-        <PlaceFields value={draft} builds={bible.builds} onChange={change => setDraft(d => ({ ...d, ...change }))} />
-        <footer className="row"><Button kind="main" disabled={saving || draft === design} onClick={() => void save()}>Guardar cambios</Button><Button onClick={() => setDraft(design)} disabled={draft === design}>Deshacer</Button></footer>
-      </div>
-    </Dialog>
-  );
-}
+}, (a, b) => a.design === b.design && a.bible.arts.now === b.bible.arts.now);
 
 /* ------------------------------------------------------------------ */
 

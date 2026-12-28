@@ -29,7 +29,7 @@ function Empty(): ReactNode {
     <div className="home home-empty" style={skinVars(SKINS.watercolor)}>
       <TopBar />
       <h1>Trae una novela y mírala.</h1>
-      <p>En PDF o en EPUB. Una IA la dirige escena a escena y el escenario la representa, línea a línea, en el estilo de dibujo que más le va.</p>
+      <p>En PDF o en EPUB. La dirige una IA, o la diriges tú, escena a escena, y el escenario la representa línea a línea en el estilo de dibujo que más le va.</p>
       <div className="row">
         <Button kind="main" icon="plus" onClick={open}>Añadir una novela</Button>
         <Button onClick={() => void attempt(api.demo()).then(book => book && receive(book))}>Ver un cuento de muestra</Button>

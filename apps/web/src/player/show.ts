@@ -5,7 +5,7 @@
  * The clock is the recorded voice when there is one. Without it, the browser
  * reads aloud, and if it cannot, every line lasts what it takes to read it.
  */
-import { readingTime, timeline, type Beat, type Bible, type Scene, type Timeline } from '@nv/core';
+import { pauseAfter, readingTime, timeline, type Beat, type Bible, type Scene, type Timeline } from '@nv/core';
 import type { Stage } from '@nv/stage';
 
 export type Voice = 'recorded' | 'browser' | 'silent';
@@ -32,8 +32,8 @@ export interface ShowOptions {
 const AIR = 1.5;
 const TAIL = 0.7;
 
-/** What a scene looks like. Having a voice does not change it. */
-const drawing = (scene: Scene): string => JSON.stringify({ ...scene, audio: undefined });
+/** What a scene looks like. Neither its voice nor its words change it. */
+const drawing = (scene: Scene): string => JSON.stringify({ ...scene, audio: undefined, title: undefined, beats: scene.beats.map(b => ({ ...b, text: undefined, hold: undefined })) });
 
 export class Show {
   state: ShowState = { scene: 0, beat: 0, playing: false, opening: true, ended: false, voice: 'silent' };
@@ -59,6 +59,10 @@ export class Show {
   private speaks = true;
   private utterance: SpeechSynthesisUtterance | null = null;
   private heard = 0;
+  /** Seconds of silence that are left after a line the browser has read. */
+  private rest = 0;
+  /** Only the current line has been asked for. */
+  private alone = false;
   private closed = false;
 
   constructor(options: ShowOptions) {
@@ -154,9 +158,33 @@ export class Show {
     const target = this.scenes[scene];
     if (!target) return;
     this.hush();
-    const { stage, language, audio } = this.options, { playing } = stage, fresh = playing?.id !== target.id;
+    if (this.alone) {
+      this.alone = false;
+      this.set({ playing: false });
+    }
+    const { stage } = this.options, { playing } = stage, fresh = playing?.id !== target.id;
     const redrawn = !fresh && playing !== target && drawing(playing) !== drawing(target);
-    const at = Math.max(0, Math.min(beat, target.beats.length - 1));
+    const at = Math.max(0, Math.min(beat, target.beats.length - 1)), voice = this.load(target, at);
+    this.air = fresh && at === 0 ? AIR : 0.15;
+    this.set({ scene, beat: at, opening: fresh && at === 0, ended: false, voice });
+    if (fresh || redrawn) stage.enter(target, at, cut || redrawn);
+    stage.beat(at, this.span(at) + this.air, true);
+  }
+
+  /** The scenes have been changed by hand and a line has to be shown. The picture starts over only when it is another one. */
+  revise(scenes: Scene[], scene: number, beat: number): void {
+    const { opened, state } = this, target = scenes[scene], here = state.scene === scene && state.beat === beat && !state.ended;
+    this.scenes = scenes;
+    if (!target || (here && opened === target)) return;
+    if (!here || !opened || !this.options.stage.playing || opened.id !== target.id || drawing(opened) !== drawing(target)) return this.go(scene, beat, true);
+    // They say something else, or somebody has recorded them.
+    this.hush();
+    this.set({ voice: this.load(target, beat) });
+  }
+
+  /** Gets ready to say a scene from one of its lines. */
+  private load(target: Scene, at: number): Voice {
+    const { language, audio } = this.options;
     this.opened = target;
     this.line = timeline(target);
     const voice: Voice = target.audio ? 'recorded' : this.speaks && this.volume > 0 && voiceFor(language) ? 'browser' : 'silent';
@@ -167,10 +195,7 @@ export class Show {
     } else this.player.removeAttribute('src');
     this.clock = at === 0 ? 0 : (this.line.cues[at]?.start ?? 0);
     this.said = 0;
-    this.air = fresh && at === 0 ? AIR : 0.15;
-    this.set({ scene, beat: at, opening: fresh && at === 0, ended: false, voice });
-    if (fresh || redrawn) stage.enter(target, at, cut || redrawn);
-    stage.beat(at, this.span(at) + this.air, true);
+    return voice;
   }
 
   private span(i: number): number {
@@ -188,7 +213,17 @@ export class Show {
   pause(): void {
     if (!this.state.playing) return;
     this.hush();
+    this.alone = false;
     this.set({ playing: false });
+  }
+
+  /** Plays the current line, from its beginning, and stops there. */
+  repeat(): void {
+    if (!this.scene) return;
+    this.go(this.state.scene, this.state.beat, true);
+    this.alone = true;
+    this.set({ playing: true });
+    this.listen();
   }
 
   toggle(): void {
@@ -239,6 +274,7 @@ export class Show {
 
   private hush(): void {
     this.player.pause();
+    this.rest = 0;
     if (this.utterance) {
       this.utterance = null;
       speechSynthesis.cancel();
@@ -276,12 +312,16 @@ export class Show {
     let i = state.beat;
     while (i + 1 < line.cues.length && this.clock >= line.cues[i + 1].start - 0.04) i++;
     if (i !== state.beat) {
+      if (this.alone) return this.go(state.scene, state.beat, true);
       this.set({ beat: i });
       this.options.stage.beat(i, this.span(i));
     }
     const cue = line.cues[i];
     this.said = Math.max(0, Math.min(1, (this.clock - cue.start) / Math.max(0.2, cue.end - cue.start)));
-    if (this.clock >= line.duration + TAIL) this.goOn();
+    if (this.clock >= line.duration + TAIL) {
+      if (this.alone) this.go(state.scene, state.beat, true);
+      else this.goOn();
+    }
   }
 
   private measure(): void {
@@ -300,6 +340,17 @@ export class Show {
   private recite(dt: number): void {
     const { state, scene } = this, beat = scene?.beats[state.beat];
     if (!beat) return;
+    if (this.rest > 0) {
+      this.rest -= dt * this.rate;
+      this.options.stage.voice = 0;
+      if (this.rest <= 0) this.advance();
+      return;
+    }
+    if (!beat.text) {
+      this.said = 1;
+      this.rest = Math.max(0.05, pauseAfter(beat));
+      return;
+    }
     if (this.utterance) {
       this.heard += dt;
       this.said = Math.min(0.98, this.heard / (readingTime(beat.text) / this.rate));
@@ -321,12 +372,8 @@ export class Show {
       this.utterance = null;
       speechSynthesis.cancel();
       this.said = 1;
-      this.air = 0.3;
-      if (index + 1 < this.line.cues.length) {
-        this.set({ beat: index + 1 });
-        this.options.stage.beat(index + 1, this.span(index + 1));
-        this.said = 0;
-      } else this.goOn();
+      this.rest = pauseAfter(beat);
+      if (!this.rest) this.advance();
     };
     utterance.onend = next;
     utterance.onerror = event => {
@@ -340,6 +387,19 @@ export class Show {
     this.heard = 0;
     this.utterance = utterance;
     speechSynthesis.speak(utterance);
+  }
+
+  /** On to the next line, when they are read one by one. */
+  private advance(): void {
+    const next = this.state.beat + 1;
+    this.rest = 0;
+    if (this.alone) return this.go(this.state.scene, this.state.beat, true);
+    this.air = 0.3;
+    if (next < this.line.cues.length) {
+      this.set({ beat: next });
+      this.options.stage.beat(next, this.span(next));
+      this.said = 0;
+    } else this.goOn();
   }
 }
 

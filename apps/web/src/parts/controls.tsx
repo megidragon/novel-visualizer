@@ -23,6 +23,24 @@ const PATHS = {
   trash: 'M9 4h6l1 2h4v2H4V6h4zM6 10h12l-1 10H7z',
   redo: 'M12 5a7 7 0 1 1-6.700 5h2.100A5 5 0 1 0 12 7v3.500L7 6.200 12 2z',
   stop: 'M6 6h12v12H6z',
+  undo: 'M9.500 4v4H14a5.500 5.500 0 0 1 0 11H8v-2h6a3.500 3.500 0 0 0 0-7H9.500v4L4 9z',
+  again: 'M14.500 4v4H10a5.500 5.500 0 0 0 0 11h6v-2h-6a3.500 3.500 0 0 1 0-7h4.500v4L20 9z',
+  pencil: 'M16.600 3.400 20.600 7.400 9 19H5v-4zM16.600 6.200 7 15.800V17h1.200L17.800 7.400z',
+  camera: 'M3 7h11a1.500 1.500 0 0 1 1.500 1.500v1.900L21 7.500v9l-5.500-2.900v1.900A1.500 1.500 0 0 1 14 17H3a1.500 1.500 0 0 1-1.500-1.500v-7A1.500 1.500 0 0 1 3 7z',
+  spark: 'M11 2.500 13 9l6.500 2-6.500 2-2 6.500L9 13l-6.500-2L9 9zM18.500 14.500l.9 2.600 2.600.9-2.600.9-.9 2.600-.9-2.600-2.600-.9 2.600-.9z',
+  person: 'M12 3.500a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12 13c4.400 0 7.500 2.600 7.500 6v1.500h-15V19c0-3.400 3.100-6 7.500-6z',
+  leave: 'M4 4h8v2H6v12h6v2H4zM15 7.500 19.500 12 15 16.500l-1.400-1.400 2.100-2.100H9v-2h6.700l-2.100-2.100z',
+  enter: 'M12 4h8v16h-8v-2h6V6h-6zM10.500 7.500 15 12l-4.500 4.500-1.400-1.400 2.100-2.100H4v-2h7.200L9.100 8.900z',
+  cut: 'M4 5h16v2H4zM4 17h16v2H4zM3 11h3v2H3zM8 11h3v2H8zM13 11h3v2h-3zM18 11h3v2h-3z',
+  split: 'M4 6h7v2H4zM13 6h7v2h-7zM4 11h7v2H4zM13 16h7v2h-7zM11.500 9.500h1v5h-1zM13 11h7v2h-7zM4 16h7v2H4z',
+  join: 'M4 5h16v3H4zM4 16h16v3H4zM11 9.500h2v2h2.500L12 15l-3.500-3.500H11z',
+  help: 'M12 2.500a9.500 9.500 0 1 1 0 19 9.500 9.500 0 0 1 0-19zM12 4.500a7.500 7.500 0 1 0 0 15 7.500 7.500 0 0 0 0-15zM11 15.500h2v2h-2zM12 6.500c2 0 3.500 1.300 3.500 3.100 0 2.300-2.500 2.400-2.500 4.400h-2c0-2.900 2.500-3.200 2.500-4.500 0-.6-.6-1.100-1.500-1.100s-1.600.6-1.600 1.500h-2c0-2 1.500-3.400 3.600-3.400z',
+  warn: 'M12 3 22 20.500H2zM11 10v5h2v-5zM11 16.500v2h2v-2z',
+  more: 'M5 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM12 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM19 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
+  quiet: 'M5 9.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5zM12 9.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5zM19 9.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z',
+  tag: 'M3 4h8.500L21 13.500 13.500 21 4 11.500V4zM7.500 6.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z',
+  up: 'M12 7.500 19 14.500 17.500 16 12 10.500 6.500 16 5 14.500z',
+  down: 'M12 16.500 5 9.500 6.500 8 12 13.500 17.500 8 19 9.500z',
 } as const;
 export type IconId = keyof typeof PATHS;
 
@@ -60,6 +78,10 @@ export function Select<T extends string>({ label, value, options, onChange }: { 
     </label>
   );
 }
+
+export const TextField = ({ label, hint, ...rest }: Omit<ComponentProps<'input'>, 'type'> & { label: string; hint?: string }): ReactNode => (
+  <label className="field"><span>{label}</span><input type="text" autoComplete="off" {...rest} />{hint && <small>{hint}</small>}</label>
+);
 
 export const Switch = ({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }): ReactNode => (
   <label className="switch">

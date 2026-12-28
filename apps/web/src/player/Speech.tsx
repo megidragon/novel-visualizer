@@ -101,10 +101,21 @@ export function Speech({ stage, scene, beat, bible, skin, feeling, size, said, w
     return () => clearTimeout(timer);
   }, []);
 
+  // The letters of a style may arrive after the words that are written with them.
+  const [again, setAgain] = useState(0), taken = useRef('');
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const watch = new ResizeObserver(() => { if (taken.current !== `${element.offsetWidth} ${element.offsetHeight}`) setAgain(n => n + 1); });
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     const w = element.offsetWidth, h = element.offsetHeight, everyone = heads(stage, scene, width, height), head = beat.who ? everyone.get(beat.who) : undefined;
+    taken.current = `${w} ${h}`;
     if (spoken && head && box.shape !== 'none') {
       const others = [...everyone].filter(([id]) => id !== beat.who).map(([, other]) => other);
       const at = settle(w, h, head, others, width, height, ground.current);
@@ -114,7 +125,7 @@ export function Speech({ stage, scene, beat, bible, skin, feeling, size, said, w
       setPlace({ x, y: ground.current - h, tail: null, low: true, w, h, named: spoken && Boolean(speaker) });
     }
     // The camera has already cut to this line when it is written, so one look is enough.
-  }, [stage, scene, beat, box.shape, spoken, width, height, size, skin, speaker]);
+  }, [stage, scene, beat, box.shape, spoken, width, height, size, skin, speaker, again]);
 
   // The controls come and go in the middle of a line: they push it, but it does not change sides.
   useLayoutEffect(() => {

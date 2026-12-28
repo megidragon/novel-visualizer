@@ -1,7 +1,6 @@
 /** A place to play with everything the stage can do. */
 import {
-  ARTS, BACKDROPS, CharacterDesign, CULTURES, CULTURE_STYLE, EMOTIONS, FLORA, FX, ids, LANDFORMS, LAYOUTS, LocationDesign, MOODS, POSES, PROPS, randomCharacter, rng, ROOMS, SHOTS, SPECIES, STRUCTURES, SURFACES, TIMES, WATERS, WEATHERS,
-  type ArtId, type Bible, type CultureId, type EmotionId, type FxId, type MoodId, type PoseId, type Rng, type Scene, type ShotId, type TimeId, type WeatherId,
+  ARTS, CULTURES, EMOTIONS, FX, ids, MOODS, POSES, rng, SHOTS, TIMES, WEATHERS, type ArtId, type Bible, type EmotionId, type FxId, type MoodId, type PoseId, type Rng, type Scene, type ShotId, type TimeId, type WeatherId,
 } from '@nv/core';
 import { STUDIO } from '@nv/stage/samples';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -10,28 +9,10 @@ import { SKINS, skinVars } from '../look/skins.ts';
 import { Button, Select } from '../parts/controls.tsx';
 import { Bag, CharacterFields, options, PlaceFields } from '../parts/editors.tsx';
 import { Preview } from '../parts/Preview.tsx';
+import { randomPlace, randomSomeone } from '../parts/random.ts';
 import { StylePicker } from '../parts/StylePicker.tsx';
 
 interface Moment { time: TimeId; mood: MoodId; weather: WeatherId[]; pose: PoseId; feel: EmotionId; shot: ShotId; fx: FxId | ''; place: boolean }
-
-const some = <T,>(random: Rng, list: readonly T[], most: number): T[] => {
-  const left = [...list], n = Math.floor(random.range(0, most + 0.99));
-  return Array.from({ length: Math.min(n, left.length) }, () => left.splice(Math.floor(random() * left.length), 1)[0]);
-};
-
-function randomPlace(random: Rng, culture: CultureId): LocationDesign {
-  const natural = ids(SURFACES), props = Object.keys(PROPS);
-  return LocationDesign.parse({
-    id: 'lugar', name: 'Un lugar', inside: random.chance(0.3), room: random.pick(ids(ROOMS)), culture, land: random.pick(ids(LANDFORMS)), ground: random.chance(0.7) ? random.pick(natural) : undefined,
-    water: random.chance(0.55) ? random.pick(ids(WATERS)) : 'none', backdrop: random.pick(ids(BACKDROPS)), flora: some(random, ids(FLORA), 3), layout: random.pick(ids(LAYOUTS)), structures: some(random, ids(STRUCTURES), 2), ruined: random.chance(0.12),
-    props: some(random, props, 4), colors: [random.pick(CULTURE_STYLE[culture].dyes), random.pick(CULTURE_STYLE[culture].dyes), random.pick(CULTURE_STYLE[culture].dyes)],
-  });
-}
-
-function randomSomeone(random: Rng, culture: CultureId): CharacterDesign {
-  const person = randomCharacter(random, culture);
-  return { ...person, id: 'alguien', name: 'Alguien', species: random.chance(0.3) ? random.pick(ids(SPECIES)) : 'human', height: Math.round(random.range(0.85, 1.2) * 50) / 50 };
-}
 
 const randomMoment = (random: Rng): Moment => ({
   time: random.pick(ids(TIMES)), mood: random.pick(ids(MOODS)), weather: random.chance(0.55) ? [random.pick(ids(WEATHERS))] : [], pose: random.pick(ids(POSES)), feel: random.pick(ids(EMOTIONS)), shot: random.pick(['full', 'wide', 'medium', 'low-angle', 'establishing'] as const), fx: random.chance(0.35) ? random.pick(ids(FX)) : '', place: true,

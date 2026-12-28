@@ -2,7 +2,7 @@
 import { summarize, type AppState, type BookInfo, type BookSummary, type ChapterInfo, type LibraryEvent, type ProviderId, type Scene, type SessionInfo, type Settings } from '@nv/core';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { api, onSignedOut, SignedOut } from './api.ts';
+import { api, onSignedOut, SignedOut, type Designs } from './api.ts';
 import { keep } from './keep.ts';
 
 export interface Notice {
@@ -66,6 +66,14 @@ export function receive(news: BookInfo): void {
     const summary = summarize(book), books = s.books ?? [], known = books.some(b => b.id === book.id);
     return { open: { ...s.open, [book.id]: book }, books: s.books && (known ? books.map(b => (b.id === book.id ? summary : b)) : [summary, ...books]) };
   });
+}
+
+/** What was just made, changed or thrown away, before the server tells everyone. */
+export function shelve<K extends keyof Designs>(id: string, kind: K, what: string, design: Designs[K] | null): void {
+  const book = getState().open[id];
+  if (!book?.bible) return;
+  const shelf = book.bible[kind] as Designs[K][], at = shelf.findIndex(d => d.id === what);
+  receive({ ...book, bible: { ...book.bible, [kind]: !design ? shelf.filter(d => d.id !== what) : at === -1 ? [...shelf, design] : shelf.with(at, design) } });
 }
 
 function forget(id: string): void {

@@ -60,7 +60,7 @@ export function SettingsPage(): ReactNode {
 
         <section>
           <h2>Al ver un libro</h2>
-          <Switch label="Dirigir por delante" hint="Mientras ves un capítulo, el siguiente se va preparando." checked={settings.ahead} onChange={ahead => void saveSettings({ ahead })} />
+          <Switch label="Dirigir por delante" hint="Mientras ves un capítulo, la IA va preparando el siguiente. No lo hace si el que ves está dirigido a mano." checked={settings.ahead} onChange={ahead => void saveSettings({ ahead })} />
           <Switch label="Grabar las voces" hint="Cada personaje recibe la suya. Sin esto, lee el navegador." checked={settings.voices} onChange={on => void saveSettings({ voices: on })} />
         </section>
 

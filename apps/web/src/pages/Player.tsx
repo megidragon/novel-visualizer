@@ -1,18 +1,22 @@
 /** The performance: the stage fills the window and everything else stays out of the way. */
-import { ARTS, ids, timeline, type ArtId, type BookInfo, type ChapterInfo, type Scene } from '@nv/core';
+import { ARTS, ids, standings, type ArtId, type BookInfo, type ChapterInfo, type Scene } from '@nv/core';
 import type { Stage } from '@nv/stage';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, audioUrl } from '../api.ts';
-import { Panel, useSize } from '../look/Panel.tsx';
+import { useSize } from '../look/Panel.tsx';
 import { SKINS, skinVars, type Skin } from '../look/skins.ts';
 import { Button, Icon, IconButton, Progress } from '../parts/controls.tsx';
+import { Sound } from '../parts/Sound.tsx';
 import { StylePicker } from '../parts/StylePicker.tsx';
 import { telling } from '../parts/telling.ts';
 import { Title } from '../parts/Title.tsx';
 import { Ambience } from '../player/ambience.ts';
+import { Hands } from '../player/Hands.tsx';
 import { Show } from '../player/show.ts';
 import { Speech } from '../player/Speech.tsx';
+import { TitleCard } from '../player/TitleCard.tsx';
+import { Track } from '../player/Track.tsx';
 import { attempt, bookmarks, useBook, usePreferences, useScenes, useStore } from '../store.ts';
 import { live, useStage } from '../theatre.ts';
 
@@ -80,18 +84,11 @@ function Foyer({ book, chapter, info, loading, failed }: { book: BookInfo; chapt
       <p role="status">{say}</p>
       {!failed && (loading !== null || working) && <Progress value={loading ?? (info.progress || undefined)} label={say ?? ''} />}
       <div className="row">
-        {!failed && loading === null && !working && <Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter))}>{info.status === 'error' ? 'Volver a intentarlo' : 'Dirigir este capítulo'}</Button>}
+        {!failed && loading === null && !working && <><Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter))}>{info.status === 'error' ? 'Volver a intentarlo' : 'Dirigir este capítulo'}</Button><Button icon="pencil" onClick={() => navigate(`/editar/${book.id}/${chapter + 1}`)}>Dirigirlo a mano</Button></>}
         <Button onClick={() => navigate(`/libro/${book.id}`)}>Volver al libro</Button>
       </div>
     </div>
   );
-}
-
-function feelings(scene: Scene, beat: number, who: string | undefined): string | undefined {
-  if (!who) return undefined;
-  let feel: string | undefined = scene.cast.find(c => c.who === who)?.feel;
-  for (let i = 0; i <= beat; i++) for (const act of scene.beats[i]?.acts ?? []) if (act.who === who && act.feel) feel = act.feel;
-  return feel;
 }
 
 interface PlayingProps extends PerformanceProps {
@@ -115,8 +112,8 @@ function Playing({ stage, book, chapter, info, scenes, art, setArt }: PlayingPro
 
   useEffect(() => {
     live.setBook(bible);
-    const mark = bookmarks.get(book.id), wanted = Number(query.get('escena'));
-    const start = wanted > 0 ? { scene: wanted - 1, beat: 0 } : mark?.chapter === chapter && mark.scene < scenes.length ? mark : { scene: 0, beat: 0 };
+    const mark = bookmarks.get(book.id), wanted = Number(query.get('escena')), line = Number(query.get('linea') ?? NaN);
+    const start = wanted > 0 ? { scene: wanted - 1, beat: Math.max(0, scenes[wanted - 1]?.beats.findIndex(b => b.line === line) ?? 0) } : mark?.chapter === chapter && mark.scene < scenes.length ? mark : { scene: 0, beat: 0 };
     const created = new Show({ stage, bible, language: book.language, audio: file => audioUrl(book.id, file), onEnd: () => undefined });
     created.scenes = latest.current;
     created.tune(usePreferences.getState());
@@ -202,10 +199,10 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
 
   useEffect(() => bookmarks.set(book.id, { chapter, scene: state.scene, beat: state.beat }), [book.id, chapter, state.scene, state.beat]);
 
-  // While one chapter is watched, the next one is being made, unless someone has to go and call an agent for it.
+  // While one chapter is watched, the next one is being made, unless someone has to go and call an agent for it. Whoever directs by hand has not asked anybody for that.
   useEffect(() => {
-    if (ahead && state.playing && next?.status === 'idle' && !next.scenes.length && !more) void api.direct(book.id, chapter + 1).catch(() => undefined);
-  }, [ahead, state.playing, next, more, book.id, chapter]);
+    if (ahead && !info.hand && state.playing && next?.status === 'idle' && !next.scenes.length && !more) void api.direct(book.id, chapter + 1).catch(() => undefined);
+  }, [ahead, info.hand, state.playing, next, more, book.id, chapter]);
 
   const forward = Boolean(state.ended && !more && !half && next?.scenes.length);
   useEffect(() => {
@@ -224,6 +221,7 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
     if (beat.fx && state.playing) ambience.current?.strike(beat.fx.kind);
   }, [ambience, beat, state.playing]);
 
+  const edit = useCallback(() => void navigate(`/editar/${book.id}/${chapter + 1}?escena=${state.scene + 1}&linea=${beat.line}`), [navigate, book.id, chapter, state.scene, beat.line]);
   const cycle = useCallback((by: number) => {
     const all = ids(ARTS);
     setArt(all[(all.indexOf(drawn) + by + all.length) % all.length]);
@@ -234,7 +232,7 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
       if (event.target instanceof HTMLInputElement || event.ctrlKey || event.metaKey || event.altKey) return;
       const actions: Record<string, () => void> = {
         ' ': () => show.toggle(), k: () => show.toggle(), ArrowRight: () => (event.shiftKey ? show.nextScene() : show.step(1)), ArrowLeft: () => (event.shiftKey ? show.go(Math.max(0, state.scene - 1)) : show.step(-1)),
-        e: () => cycle(event.shiftKey ? -1 : 1), o: () => setArt(null), f: () => toggleFull(), c: giveBack,
+        e: () => cycle(event.shiftKey ? -1 : 1), o: () => setArt(null), f: () => toggleFull(), c: giveBack, m: edit,
         Escape: () => (picking ? setPicking(false) : leave()),
       };
       const act = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key];
@@ -244,15 +242,15 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);
-  }, [show, state.scene, picking, setPicking, leave, cycle, setArt, giveBack]);
+  }, [show, state.scene, picking, setPicking, leave, cycle, setArt, giveBack, edit]);
 
   const phone = width < 720, bottom = picking ? Math.min(height * 0.46, 330) : idle ? (phone ? 34 : 46) : phone ? 112 : 104;
 
   return (
     <div className={`watching ${idle ? 'player-idle' : ''}`} style={skinVars(skin)}>
-      <Hands stage={stage} onTap={() => show.toggle()} onFree={() => setFree(true)} />
+      <Hands stage={stage} onTap={() => show.toggle()} onDouble={toggleFull} onFree={() => setFree(true)} />
       {width > 0 && begun && !state.opening && !state.ended && beat.text && (
-        <Speech key={`${scene.id}/${state.beat}/${drawn}`} {...{ stage, scene, beat, bible, skin, said, width, height, bottom }} size={preferences.size} feeling={feelings(scene, state.beat, beat.who)} />
+        <Speech key={`${scene.id}/${state.beat}/${drawn}`} {...{ stage, scene, beat, bible, skin, said, width, height, bottom }} size={preferences.size} feeling={standings(scene, state.beat).find(c => c.who === beat.who)?.feel} />
       )}
       {state.opening && begun && <TitleCard key={scene.id} skin={skin} title={scene.title} above={state.scene === 0 ? info.title || `Capítulo ${chapter + 1}` : ''} below={place && place.name !== scene.title ? place.name : ''} />}
       {state.ended && <Interval {...{ book, chapter, info, more, half, forward, skin, leave }} again={() => { show.go(0); show.play(); }} />}
@@ -266,7 +264,7 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
 
       <footer className="player-bottom">
         {picking && <div className="player-styles"><StylePicker value={art} own={own} onPick={setArt} scene={{ bible, ...sample }} /></div>}
-        <Track show={show} scenes={scenes} at={state} more={more} />
+        <Track scenes={scenes} at={state} more={more} onGo={(at, line) => show.go(at, line)} />
         <div className="player-buttons">
           <IconButton icon="back" label="Línea anterior (←)" onClick={() => show.step(-1)} />
           <IconButton icon={state.playing ? 'pause' : 'play'} label={state.playing ? 'Pausa (espacio)' : 'Reproducir (espacio)'} size={28} className="player-play" onClick={() => show.toggle()} />
@@ -277,6 +275,7 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
           <button type="button" className={`player-style ${picking ? 'on' : ''}`} aria-expanded={picking} onClick={() => { setSample({ scene, beat: scene.beats.indexOf(beat) }); setPicking(!picking); }} title="Cambiar el estilo de dibujo (E)">
             <Icon id="brush" /><span style={{ fontFamily: skin.title.family, fontWeight: skin.title.weight }}>{ARTS[drawn].label}</span>
           </button>
+          <IconButton icon="pencil" label="Cambiar este momento a mano (M)" onClick={edit} />
           <Reading />
           <IconButton icon="full" label="Pantalla completa (F)" onClick={toggleFull} />
         </div>
@@ -288,54 +287,6 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
 function toggleFull(): void {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void document.documentElement.requestFullscreen().catch(() => undefined);
-}
-
-/** Drag to look around, wheel or pinch to come closer, tap to pause, double tap for the full screen. */
-function Hands({ stage, onTap, onFree }: { stage: Stage; onTap: () => void; onFree: () => void }): ReactNode {
-  const fingers = useRef(new Map<number, { x: number; y: number }>()), moved = useRef(0), tap = useRef(0);
-  useEffect(() => () => clearTimeout(tap.current), []);
-  const down = (e: PointerEvent): void => {
-    if (!fingers.current.size) moved.current = 0;
-    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const move = (e: PointerEvent): void => {
-    const all = fingers.current, last = all.get(e.pointerId), now = { x: e.clientX, y: e.clientY };
-    if (!last) return;
-    const dx = now.x - last.x, dy = now.y - last.y, other = [...all].find(([id]) => id !== e.pointerId)?.[1], { operator } = stage;
-    all.set(e.pointerId, now);
-    moved.current += Math.abs(dx) + Math.abs(dy);
-    if (moved.current < 6) return;
-    operator.held = true;
-    if (other) operator.zoom(Math.hypot(last.x - other.x, last.y - other.y) / Math.max(1, Math.hypot(now.x - other.x, now.y - other.y)));
-    else operator.look(dx, dy);
-    onFree();
-  };
-  const up = (e: PointerEvent): void => {
-    if (!fingers.current.delete(e.pointerId) || fingers.current.size) return;
-    stage.operator.held = false;
-    clearTimeout(tap.current);
-    if (moved.current < 6) tap.current = window.setTimeout(onTap, 190);
-  };
-  return (
-    <div
-      className="hands" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={e => { moved.current = 99; up(e); }}
-      onWheel={e => { stage.operator.zoom(e.deltaY > 0 ? 1.1 : 1 / 1.1); onFree(); }} onDoubleClick={() => { clearTimeout(tap.current); toggleFull(); }}
-    />
-  );
-}
-
-function TitleCard({ skin, title, above, below }: { skin: Skin; title: string; above: string; below: string }): ReactNode {
-  const box = skin.narration, bare = box.shape === 'none', [kind = '', color = ''] = box.letters?.split(' ') ?? [];
-  return (
-    <div className="title-card">
-      <Panel box={box} seed={title} className={bare ? `letters-${kind}` : ''} style={{ color: box.color, '--letters': color } as CSSProperties}>
-        {above && <small><span>{above}</span></small>}
-        <Title as="h2" text={title}><span>{title}</span></Title>
-        {below && <small><span>{below}</span></small>}
-      </Panel>
-    </div>
-  );
 }
 
 interface IntervalProps {
@@ -354,7 +305,7 @@ interface IntervalProps {
 }
 
 function Interval({ book, chapter, info, more, half, forward, skin, leave, again }: IntervalProps): ReactNode {
-  const next = book.chapters[chapter + 1], making = next && (next.status === 'directing' || next.status === 'queued');
+  const navigate = useNavigate(), next = book.chapters[chapter + 1], making = next && (next.status === 'directing' || next.status === 'queued');
   return (
     <div className="interval" style={{ color: skin.ink, background: skin.paper }}>
       {more ? (
@@ -374,49 +325,9 @@ function Interval({ book, chapter, info, more, half, forward, skin, leave, again
         <>
           <p>A continuación</p><h2>{next.title || `Capítulo ${chapter + 2}`}</h2>
           {next.error && <p role="alert">{next.error}</p>}
-          <div className="row"><Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter + 1))}>Dirigir este capítulo</Button><Button onClick={leave}>Volver al libro</Button></div>
+          <div className="row"><Button kind="main" onClick={() => void attempt(api.direct(book.id, chapter + 1))}>Dirigir este capítulo</Button><Button icon="pencil" onClick={() => navigate(`/editar/${book.id}/${chapter + 2}`)}>Dirigirlo a mano</Button><Button onClick={leave}>Volver al libro</Button></div>
         </>
       )}
-    </div>
-  );
-}
-
-/** One segment per scene, as long as it lasts. */
-function Track({ show, scenes, at, more }: { show: Show; scenes: Scene[]; at: { scene: number; beat: number }; more: boolean }): ReactNode {
-  const lines = useMemo(() => scenes.map(scene => timeline(scene)), [scenes]);
-  const total = lines.reduce((sum, l) => sum + l.duration, 0), before = lines.slice(0, at.scene).reduce((sum, l) => sum + l.duration, 0) + (lines[at.scene]?.cues[at.beat]?.start ?? 0);
-  return (
-    <div className="track">
-      <div className="track-line">
-        {scenes.map((scene, i) => {
-          const { cues, duration } = lines[i], done = i < at.scene ? 1 : i > at.scene ? 0 : (cues[at.beat]?.start ?? 0) / duration;
-          return (
-            <button
-              key={scene.id} type="button" style={{ flexGrow: duration }} className={i === at.scene ? 'on' : ''} title={scene.title} aria-label={`Escena ${i + 1}: ${scene.title}`} aria-current={i === at.scene}
-              onClick={e => {
-                const box = e.currentTarget.getBoundingClientRect(), t = e.detail ? ((e.clientX - box.left) / box.width) * duration : 0;
-                show.go(i, Math.max(0, cues.findLastIndex(cue => cue.start <= t)));
-              }}
-            >
-              <i style={{ transform: `scaleX(${done})` }} />
-            </button>
-          );
-        })}
-        {more && <span className="track-more" title="Se están dirigiendo más escenas" />}
-      </div>
-      <span className="track-time">{clock(before)} / {clock(total)}{more ? '…' : ''}</span>
-    </div>
-  );
-}
-
-const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-
-function Sound(): ReactNode {
-  const { volume } = usePreferences();
-  return (
-    <div className="sound">
-      <IconButton icon={volume > 0 ? 'sound' : 'mute'} label={volume > 0 ? 'Silenciar' : 'Activar el sonido'} onClick={() => usePreferences.setState({ volume: volume > 0 ? 0 : 1 })} />
-      <input type="range" min="0" max="1" step="0.05" value={volume} aria-label="Volumen" onChange={e => usePreferences.setState({ volume: Number(e.target.value) })} />
     </div>
   );
 }
