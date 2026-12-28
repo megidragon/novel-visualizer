@@ -12,7 +12,7 @@ import {
   MARKS, MOODS, MOVES, OUTFITS, POSES, ROOMS, SHOTS, SPECIES, STRUCTURES, SURFACES, TIMES, TRAITS, WATERS, WEATHERS,
   type ArtId, type Entry,
 } from './catalog.ts';
-import { anyOf, bool, color, int, list, num, obj, oneOf, ref, str, type Infer } from './tolerant.ts';
+import { anyOf, bool, color, int, list, num, obj, oneOf, ref, str, type Infer, type Shape } from './tolerant.ts';
 
 /** Which layer of reality a scene belongs to. Each one is drawn with its own art direction. */
 export const REGISTERS = {
@@ -55,7 +55,7 @@ export const CharacterDesign = obj(
   {
     aliases: 'other names the text uses for them',
     role: 'who they are, one short phrase',
-    height: '1 = average for their age',
+    height: 'compared to others of their age: 1 = average, 0.9 short, 1.1 tall; never metres',
     colors: 'main, secondary, accent of the clothes (for creatures: coat, belly, markings)',
     held: 'what they usually carry',
     pitch: 'voice: -1 deep, 1 high',
@@ -184,43 +184,51 @@ const Cue = obj(
 export type Cue = Infer<typeof Cue>;
 
 const Voice = obj({ line: int(-1), who: ref('character id') });
+export type Voice = Infer<typeof Voice>;
 
-export const SceneDirection = obj(
-  {
-    from: int(-1),
-    title: str(80),
-    place: ref('place id'),
-    time: oneOf(TIMES, 'afternoon', 'time'),
-    weather: list(anyOf(WEATHERS, 'weather'), 2),
-    mood: oneOf(MOODS, 'serene', 'mood'),
-    register: oneOf(REGISTERS, 'now', '"now" | "memory" | "dream" | "tale"'),
-    cast: list(CastEntry, 8),
-    props: list(obj({ item: str(60, '', 'prop'), at: oneOf(MARKS, 'back-left', 'mark') }), 6),
-    voices: list(Voice, 400),
-    cues: list(Cue, 80),
-  },
-  {
-    from: 'first line of the scene; it lasts until the next scene starts',
-    title: 'in the language of the book',
-    props: 'objects that matter in this scene only',
-    voices: 'speaker of every D line',
-    cues: 'camera, acting and effects; about one every 2-4 lines',
-  },
-);
+const staging = {
+  from: int(-1),
+  title: str(80),
+  place: ref('place id'),
+  time: oneOf(TIMES, 'afternoon', 'time'),
+  weather: list(anyOf(WEATHERS, 'weather'), 2),
+  mood: oneOf(MOODS, 'serene', 'mood'),
+  register: oneOf(REGISTERS, 'now', '"now" | "memory" | "dream" | "tale"'),
+  cast: list(CastEntry, 8),
+  props: list(obj({ item: str(60, '', 'prop'), at: oneOf(MARKS, 'back-left', 'mark') }), 6),
+  cues: list(Cue, 160),
+};
+export const SceneDirection = obj({ ...staging, voices: list(Voice, 400) });
 export type SceneDirection = Infer<typeof SceneDirection>;
 
-/** What the model answers after reading a stretch of a chapter. */
+/** What is asked of the model: the voices go apart, but if it writes them in the scenes they are welcome. */
+const asked = obj(staging, {
+  from: 'first line of the scene; it lasts until the next scene starts',
+  title: 'in the language of the book',
+  props: 'objects of this scene that the place lacks',
+  cues: 'camera, acting and effects; two of every three lines have one',
+});
+const StagedScene: Shape<SceneDirection> = { parse: SceneDirection.parse, json: asked.json, doc: asked.doc };
+
+/**
+ * What the model answers after reading a stretch of a chapter. The voices come before the scenes, and all together:
+ * whoever listens to the whole conversation before staging it mixes up fewer voices and forgets none.
+ */
 export const ChapterDirection = obj(
   {
     newCharacters: list(CharacterDesign, 12),
     newPlaces: list(LocationDesign, 8),
     newBuilds: list(BuildDesign, 4),
-    scenes: list(SceneDirection, 12),
+    voices: list(Voice, 400),
+    scenes: list(StagedScene, 12),
+    synopsis: str(900),
   },
   {
     newCharacters: 'only people not in the bible yet',
     newPlaces: 'only places not in the bible yet',
     newBuilds: 'custom objects this text needs and the prop list lacks',
+    voices: 'who says each D line and who thinks each T line, from the first to the last',
+    synopsis: 'what happens in these lines, in two or three sentences with names, in the language of the book; whoever directs the next chapters will read it',
   },
 );
 export type ChapterDirection = Infer<typeof ChapterDirection>;
@@ -271,7 +279,8 @@ export interface Line {
 export interface Beat {
   /**
    * Index of the line inside its chapter. Whoever directs by hand can cut a line in pieces and leave moments
-   * without words between two of them: those have a number in between, so 12.5 still comes from line 12.
+   * without words between two of them: those have a number in between, so 12.5 still comes from line 12. The long
+   * lines that are cut by themselves are 12, 12.33 and 12.67.
    */
   line: number;
   kind: LineKind;
@@ -318,6 +327,8 @@ export interface Scene {
   props: SceneDirection['props'];
   beats: Beat[];
   audio?: SceneAudio;
+  /** What happens from here on, for whoever directs what follows. Only in the first scene of each answer. */
+  story?: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -326,12 +337,38 @@ export interface Scene {
 
 export type ChapterStatus = 'idle' | 'queued' | 'directing' | 'voicing' | 'ready' | 'error';
 
+/** One of the ways in which a chapter has been directed. They are kept, to compare them and to choose. */
+export interface Take {
+  /** 1 is the first one. */
+  id: number;
+  /** When it was finished. Null in those from before this was written down, which know nothing else either. */
+  at: string | null;
+  /** The model that directed it. Null = none, it was improvised. */
+  by: string | null;
+  effort?: Effort;
+  /** Someone has changed it by hand, or has made it that way from the beginning. */
+  hand?: true;
+  /** How much of the story it was given. */
+  context?: Context | null;
+  scenes: number;
+  /** Scenes that have a recorded voice. */
+  voiced: number;
+  notice?: string;
+  /** What it cost, and how long it took to direct it. */
+  usage?: Usage;
+  seconds?: number;
+}
+
 export interface ChapterInfo {
   title: string;
   lines: number;
   words: number;
   status: ChapterStatus;
-  /** Scenes that can already be watched. */
+  /** Every way in which it has been directed to the end, the oldest first. */
+  takes: Take[];
+  /** The one of them that is watched unless someone asks for another. 0 = there is none yet. */
+  take: number;
+  /** Scenes that can already be watched: those of that take, or the first ones of a chapter that has none. */
   scenes: string[];
   /** Another number whenever anything in them changes. */
   edition: number;
@@ -342,8 +379,8 @@ export interface ChapterInfo {
   error?: string;
   /** Something the reader should know although the chapter works. */
   notice?: string;
-  /** Someone has directed it by hand, and that would be lost by directing it again. */
-  hand?: boolean;
+  /** What is watched was directed or changed by hand. */
+  hand?: true;
 }
 
 /**
@@ -372,8 +409,8 @@ export interface BookIndex {
   error?: string;
 }
 
-/** Who directs a book. */
-export type Director = Pick<Settings, 'provider' | 'model' | 'effort'>;
+/** Who directs a book, and how much of it they get to know. */
+export type Director = Pick<Settings, 'provider' | 'model' | 'effort' | 'context'>;
 
 export interface BookInfo {
   id: string;
@@ -395,6 +432,14 @@ export interface BookInfo {
   agent?: { seen: string | null };
   narrator: NarratorVoice;
   usage: Usage;
+  /** Who brought it. Null in those from before there were users, which belong to whoever runs the application. */
+  owner: string | null;
+  /** Since when anyone can watch it. Null = only its owner. */
+  published: string | null;
+  /** Only in a version: the public book it directs in its own way. They share the text and nothing else. */
+  of?: { id: string; owner: string | null };
+  /** It belongs to someone else, and this is what can be seen from outside. */
+  guest?: true;
 }
 
 export type BookFormat = 'pdf' | 'epub' | 'text' | 'demo';
@@ -404,10 +449,12 @@ export const isPending = ({ status, scenes }: ChapterInfo): boolean => status ==
 
 export const isWorking = ({ status }: ChapterInfo): boolean => status === 'queued' || status === 'directing' || status === 'voicing';
 
-/** The cover printed in the book or, when it has none, a picture taken from its own stage. */
+/** The cover printed in the book, a picture taken from its own stage or one that its owner chose. */
 export interface Cover {
-  from: 'book' | 'stage';
+  from: 'book' | 'stage' | 'own';
   version: number;
+  /** What there was before choosing one, to go back to it. */
+  was?: 'book' | 'stage';
 }
 
 export type NarratorVoice = 'low' | 'high';
@@ -417,22 +464,50 @@ export interface Usage {
   calls: number;
   input: number;
   output: number;
+  /** Dollars, when the service says how much it charges. */
+  cost?: number;
 }
 
-export type BookSummary = Pick<BookInfo, 'id' | 'title' | 'author' | 'language' | 'format' | 'createdAt' | 'words' | 'cover'> & {
+export type BookSummary = Pick<BookInfo, 'id' | 'title' | 'author' | 'language' | 'format' | 'createdAt' | 'words' | 'cover' | 'owner' | 'published' | 'of'> & {
   chapters: number;
   chaptersReady: number;
   scenes: number;
   art: ArtId | null;
 };
 
-export const summarize = ({ id, title, author, language, format, createdAt, words, cover, chapters, bible }: BookInfo): BookSummary => ({
-  id, title, author, language, format, createdAt, words, cover,
+export const summarize = ({ id, title, author, language, format, createdAt, words, cover, owner, published, of, chapters, bible }: BookInfo): BookSummary => ({
+  id, title, author, language, format, createdAt, words, cover, owner, published, ...(of && { of }),
   chapters: chapters.length,
   chaptersReady: chapters.filter(chapter => chapter.scenes.length > 0).length,
   scenes: chapters.reduce((sum, chapter) => sum + chapter.scenes.length, 0),
   art: bible?.arts.now ?? null,
 });
+
+/** A book in the public library. */
+export type PublicBook = BookSummary & {
+  /** Chapters with something to watch, whoever directed them. */
+  watchable: number;
+  /** How many people have directed some of it, besides its owner. */
+  others: number;
+};
+
+/** What someone has directed of a public book. The one of its owner is the first. */
+export interface Version {
+  /** The book to ask for to watch it. */
+  id: string;
+  by: string | null;
+  original: boolean;
+  mine: boolean;
+  published: boolean;
+  /** Another number whenever anything changes in it. */
+  stamp: number;
+  /** Something of it is being directed. */
+  busy: boolean;
+  /** The edition of each chapter that can be watched, by its position. */
+  chapters: Record<number, number>;
+  /** Those that have been directed in more than one way, and which one its author prefers. */
+  takes: Record<number, { now: number; all: Pick<Take, 'id' | 'at' | 'by' | 'effort' | 'hand'>[] }>;
+}
 
 export type LibraryEvent =
   | { type: 'book'; book: BookInfo }
@@ -445,6 +520,8 @@ export interface ChapterContent {
   scenes: Scene[];
   /** The one of its `ChapterInfo` when it was read. */
   edition: number;
+  /** Which of the ways in which it has been directed this is. 0 = none of them is finished. */
+  take: number;
 }
 
 /** `effort`: whether it can be told how much to think. */
@@ -481,11 +558,30 @@ export function nearestEffort(wanted: Effort, has: readonly Effort[] = EFFORTS):
   return [...EFFORTS.slice(from), ...EFFORTS.slice(0, from).reverse()].find(e => has.includes(e)) ?? null;
 }
 
+/**
+ * How much of the story a model reads before it directs a chapter, besides the sheets of people and places.
+ * It always includes the whole chapter and what is known of the ones before. These are the chapters around it that
+ * it reads in full. Null = none of this, only the last scene before.
+ */
+export interface Context {
+  before: number;
+  after: number;
+}
+export const MOST_CONTEXT: Context = { before: 300, after: 100 };
+
+/** Close enough to warn of what something will cost. */
+export const tokensIn = (text: string): number => {
+  const dense = text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.length ?? 0;
+  return Math.ceil(dense + (text.length - dense) / 3.4);
+};
+export const TOKENS_PER_WORD = 1.7;
+
 export interface Settings {
   provider: ProviderId;
   /** Empty = the provider's default. */
   model: string;
   effort: Effort;
+  context: Context | null;
   /** Record voices after directing a chapter. */
   voices: boolean;
   /** Direct the next chapter while one is being watched. */
@@ -515,6 +611,10 @@ export interface SessionInfo {
   user: string | null;
   /** Without any, someone has to create the first one from the terminal. */
   users: boolean;
+  /** Runs the application: the programs and the services of this computer are theirs. */
+  admin: boolean;
+  /** Whether anyone can create an account. */
+  signUp: boolean;
 }
 
 export interface VoiceBankInfo {

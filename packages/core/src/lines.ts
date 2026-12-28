@@ -5,6 +5,7 @@
  * only refers to line numbers, so no sentence of the novel can be lost,
  * paraphrased or invented along the way, and reading costs very few tokens.
  */
+import { SAID } from './people.ts';
 import type { Line, LineKind } from './schema.ts';
 
 /** Marks around italics, inserted by the book readers. */
@@ -206,16 +207,16 @@ function isSpeech(inner: string, paragraph: string, from: number, end: number): 
   return end === -1;
 }
 
-/** Splits long passages at sentence ends so that captions stay readable. */
-export function chunk(text: string): string[] {
-  if (text.length <= LIMIT) return [text];
+/** Splits long passages at sentence ends so that captions stay readable. `keep`: what is short enough as it is. */
+export function chunk(text: string, keep = LIMIT, target = TARGET, limit = LIMIT): string[] {
+  if (text.length <= keep) return [text];
   const sentences = text.match(/[^.!?…]+(?:[.!?…]+["”»’')\]]*\s*|$)/g) ?? [text];
   const result: string[] = [];
   let current = '';
-  for (const sentence of sentences.flatMap(splitLong)) {
+  for (const sentence of sentences.flatMap(sentence => splitLong(sentence, limit))) {
     // Do not cut after abbreviations ("Sr.", "Dr.") or single initials.
     const glued = /(?:^|\s)(?:\p{Lu}|Sr|Sra|Dr|Dra|Mr|Mrs|Ms|St|Sto|Sta|Ud|Uds|etc|vs)\.\s*$/u.test(current);
-    if (current && !glued && current.length + sentence.length > TARGET) {
+    if (current && !glued && current.length + sentence.length > target) {
       result.push(current.trim());
       current = '';
     }
@@ -225,8 +226,8 @@ export function chunk(text: string): string[] {
   return result;
 }
 
-function splitLong(sentence: string): string[] {
-  if (sentence.length <= LIMIT) return [sentence];
+function splitLong(sentence: string, limit: number): string[] {
+  if (sentence.length <= limit) return [sentence];
   const middle = sentence.length / 2;
   let cut = -1;
   for (const pattern of [/[;:]\s/g, /,\s/g, /\s/g]) {
@@ -242,7 +243,86 @@ function splitLong(sentence: string): string[] {
     if (cut !== -1 && best < sentence.length * 0.35) break;
   }
   if (cut === -1) return [sentence];
-  return [...splitLong(sentence.slice(0, cut)), ...splitLong(sentence.slice(cut))];
+  return [...splitLong(sentence.slice(0, cut), limit), ...splitLong(sentence.slice(cut), limit)];
+}
+
+/** Straight single quotation marks are apostrophes too: what they open has to begin like a sentence, and end like one. */
+const OPENS = /(?<![\p{L}\p{N}'])'(?!T(?:is|was|were|will)\b)(?=[¿¡\p{Lu}…])/u;
+const CLOSES = /[.,!?…—]'(?![\p{L}\p{N}'])/u;
+/** `…only we know', the voice told him`: when the stop is outside, only the verb tells it from a name such as 'Divine Palm'. */
+const TOLD = new RegExp(`[\\p{L}\\p{N}]'(?=,?\\s+(?:(?:se|les?|me|te|nos) )?${SAID}(?!\\p{L}))`, 'iu');
+const SAYS = new RegExp(`^[,;\\s]*(?:(?:les?|me|te|nos) )?${SAID}(?!\\p{L})`, 'iu');
+const INWARDLY = /^[^.!?]*(?:en (?:su|mi) (?:corazón|mente|interior|cabeza|fuero)|para sus? adentros|para sí|in (?:his|her|my) (?:heart|mind|head)|to (?:him|her|my)self)/iu;
+
+/** Where a passage between single marks ends: at its last character, before the mark. */
+function closing(text: string): number {
+  const end = CLOSES.exec(text)?.index ?? -1, told = TOLD.exec(text)?.index ?? -1;
+  return told !== -1 && (end === -1 || told < end) && text.slice(0, told).split(' ').length > 3 ? told : end;
+}
+
+/**
+ * `'So strong…' He took a step back.` Many translations keep the single marks for what is only thought. It is said aloud
+ * when the narrator says so, or when the chapter has no other way of writing dialogue. Gives the pieces of every line.
+ */
+function asides(lines: readonly Line[]): Line[][] {
+  const talks = lines.some(line => line.kind === 'd');
+  /** What is open when a line begins: a long thought takes several lines of the same paragraph. */
+  let open: LineKind | null = null;
+  /** What comes after the mark that closes, in this line or in a later one of the paragraph. */
+  const beyond = (text: string, n: number): string | null => {
+    const end = closing(text), next = lines[n + 1];
+    return end !== -1 ? text.slice(end + 2) : next?.same && next.kind === 'n' ? beyond(next.text, n + 1) : null;
+  };
+  const voice = (after: string): LineKind => {
+    if (!SAYS.test(after)) return talks ? 't' : 'd';
+    return THINKING.test(after.replace(/^[,;\s]+/, '')) || INWARDLY.test(after) ? 't' : 'd';
+  };
+  return lines.map((line, n) => {
+    if (!line.same) open = null;
+    if (line.kind !== 'n' || (!open && !line.text.includes("'"))) return [line];
+    const pieces: Line[] = [];
+    const add = (kind: LineKind, text: string): void => {
+      const clean = text.replace(kind === 'n' ? /^[,;:.\s]+(?=\p{L})/u : /^[\s']+|[\s,']+$/gu, '').trim(), last = pieces.at(-1);
+      if (/[\p{L}\p{N}]/u.test(clean)) pieces.push({ kind, text: clean });
+      else if (last && clean && !/[.,;:…!?]$/.test(last.text)) last.text += clean;
+    };
+    let rest = line.text;
+    while (rest) {
+      if (!open) {
+        const start = OPENS.exec(rest);
+        if (!start) break;
+        // Whether somebody says it is written after it. A paragraph that opens and never closes has lost the other mark.
+        const after = beyond(rest.slice(start.index + 1), n) ?? (rest === line.text && !start.index && !line.same ? '' : null);
+        if (after === null) break;
+        add('n', rest.slice(0, start.index));
+        rest = rest.slice(start.index + 1);
+        open = voice(after);
+      }
+      const end = closing(rest);
+      add(open, end === -1 ? rest : rest.slice(0, end + 1));
+      rest = end === -1 ? '' : rest.slice(end + 2);
+      if (end !== -1) open = null;
+    }
+    add('n', rest);
+    return pieces.length ? pieces : [line];
+  });
+}
+
+/**
+ * The lines of a chapter as they are performed. A novel is full of paragraphs that take twenty seconds to read, and
+ * nobody wants to look at the same picture for that long: here each sentence can have its own. Only the longest ones are
+ * cut, so books that were loaded long ago get it too. `at` tells where each piece was: line 12 is 12, 12.33 and 12.67.
+ */
+export function finer(lines: readonly Line[]): { lines: Line[]; at: number[] } {
+  const result: Line[] = [], at: number[] = [], voiced = asides(lines);
+  lines.forEach((line, n) => {
+    const pieces = voiced[n].flatMap(({ kind, text }) => chunk(text, 150, 130, 220).map(text => ({ kind, text })));
+    pieces.forEach((piece, i) => {
+      result.push({ ...line, ...piece, ...(i > 0 && { same: true }) });
+      at.push(i ? Math.round((n + i / pieces.length) * 100) / 100 : n);
+    });
+  });
+  return { lines: result, at };
 }
 
 export const countWords = words;

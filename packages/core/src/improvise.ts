@@ -363,5 +363,5 @@ export function improviseDirection(
       voices, cues: cues.sort((x, y) => x.line - y.line),
     });
   });
-  return { newCharacters, newPlaces, newBuilds: [], scenes };
+  return { newCharacters, newPlaces, newBuilds: [], voices: [], scenes, synopsis: '' };
 }

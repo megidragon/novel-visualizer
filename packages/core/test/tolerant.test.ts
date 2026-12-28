@@ -61,7 +61,8 @@ test('a camera without anyone to look at is written as what will be seen', () =>
   const seen = (who: string[], on = ''): string[] => toScenes(lines, [SceneDirection.parse({ from: 0, cast: who.map(id => ({ who: id })), cues: shots.map((shot, line) => ({ line, shot, on })) })], bible, { chapter: 0, firstIndex: 0, start: 0, end: lines.length })[0].beats.map(b => b.shot);
   assert.deepEqual(seen([]), ['establishing', 'wide', 'top-down', 'establishing']);
   assert.deepEqual(seen(['ana'], 'ana'), shots, 'with someone, nothing changes');
-  assert.deepEqual(seen([], 'lantern'), shots, 'things can be looked at too');
+  assert.deepEqual(seen([], 'barrel'), shots, 'things can be looked at too');
+  assert.deepEqual(seen([], 'lantern'), seen([]), 'unless they are in the hands of nobody');
 });
 
 test('people take turns when nobody says who speaks', () => {

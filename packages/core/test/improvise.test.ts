@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { guessNames, guessPlaces, guessWorld, improviseCharacter, improviseDirection, improviseSurvey, needsOf, rng, randomCharacter, toLines, toScenes, type Bible, type ChapterDirection, type CharacterDesign, type LocationDesign } from '../src/index.ts';
+import { detailOf, guessNames, guessPlaces, guessWorld, improviseCharacter, improviseDirection, improviseSurvey, needsOf, rng, randomCharacter, toLines, toScenes, type Bible, type ChapterDirection, type CharacterDesign, type LocationDesign } from '../src/index.ts';
 
 const TALLER = [
   'Aquella noche de invierno, la nieve caía despacio sobre los tejados de Valdehierro. En el taller de don Eusebio, el relojero más viejo de la ciudad, ardía un fuego pequeño y cien relojes marcaban cien horas distintas.',
@@ -147,6 +147,15 @@ test('whoever speaks is somebody, even if they have no name and it is only once'
   const { people: english } = read(['Tom opened the door.', '“Who is it?” asked Tom.', '“Lamps for sale,” said an old merchant.', '“Go away,” his grandmother said.'], '', false);
   assert.deepEqual(english.map(c => c.name).sort(), ['The grandmother', 'The merchant', 'Tom']);
   assert.equal(who(english, 'the-grandmother').figure, 'feminine');
+});
+
+test('a close look goes to what the words name', () => {
+  assert.equal(detailOf('El colgante de su cuello se calentó de golpe.'), 'chest');
+  assert.equal(detailOf('Sus dedos rozaron el filo.'), 'held');
+  assert.equal(detailOf('Una lágrima le tembló en las pestañas.'), 'eyes');
+  assert.equal(detailOf('Her boots creaked in the snow.'), 'feet');
+  assert.equal(detailOf('Lin apretó los dientes.'), 'head');
+  assert.equal(detailOf('Se marchó a paso lento, sin decir nada.'), undefined);
 });
 
 test('the same name always looks the same, and no two books share everything', () => {

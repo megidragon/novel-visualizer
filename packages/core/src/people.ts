@@ -133,6 +133,32 @@ export function improviseCharacter(name: string, culture: CultureId, looks: Look
   return CharacterDesign.parse({ ...human, ...looks, colors: human.colors.length ? colors : (looks.colors ?? []).filter(Boolean) });
 }
 
+/** What people measure on average, in metres. */
+const TALL: Record<CharacterDesign['age'], Record<CharacterDesign['figure'], number>> = {
+  child: { masculine: 1.16, feminine: 1.14, neutral: 1.15 }, teen: { masculine: 1.64, feminine: 1.56, neutral: 1.6 },
+  adult: { masculine: 1.78, feminine: 1.66, neutral: 1.72 }, elder: { masculine: 1.68, feminine: 1.56, neutral: 1.62 },
+};
+
+/**
+ * Height is asked for as a proportion, but many models answer in metres, and somebody of 1.75 would be a giant three metres tall.
+ * One among many may well be a giant; when several are, they are ordinary people measured in metres. Children, in turn, are
+ * often compared to the adults instead of to other children: 0.62 is a girl of five next to a man, and 0.8 only a small one.
+ */
+export function rightHeights(people: readonly CharacterDesign[]): void {
+  const bodies = people.filter(p => ['human', 'ghost', 'skeleton'].includes(p.species)), grown = bodies.filter(p => p.age !== 'child'), metres = grown.filter(p => p.height >= 1.4 && p.height <= 2.15);
+  const round = (n: number): number => Math.round(n * 100) / 100, measured = metres.length > 1 || (metres.length === 1 && grown.length < 3);
+  if (measured) for (const p of metres) p.height = round(p.height / TALL[p.age][p.figure]);
+  for (const p of bodies) if (p.age === 'child') {
+    const own = TALL.child[p.figure];
+    p.height = round(p.height < 0.7 ? (p.height * TALL.adult.neutral) / own : p.height > (measured ? 1 : 1.3) ? p.height / own : Math.max(p.height, 0.9));
+  }
+}
+
+const SCREENS = '(?:sistema|system|interfaz|interface|panel|pantalla|screen|ordenador|computadora?|computer|inteligencia artificial|artificial intelligence|ia|ai|hud)';
+const NAMED = new RegExp(`\\b${SCREENS}\\b`), DESCRIBED = new RegExp(`^(?:(?:el|la|un|una|the|an?|voz|voice|del?|of) )*${SCREENS}\\b`);
+/** A system or a computer has no body, but its words are seen: it is a window of light. */
+export const isWindow = (c: Pick<CharacterDesign, 'species' | 'id' | 'name' | 'role'>): boolean => c.species === 'wisp' && (NAMED.test(plain(`${c.name} ${c.id}`)) || DESCRIBED.test(plain(c.role)));
+
 /** A fully random but coherent person. `who`: what is already known about them. */
 export function randomCharacter(random: Rng, culture: CultureId, who: Looks = {}): CharacterDesign {
   const style = CULTURE_STYLE[culture];
@@ -146,7 +172,8 @@ export function randomCharacter(random: Rng, culture: CultureId, who: Looks = {}
 /* Names                                                               */
 /* ------------------------------------------------------------------ */
 
-const SAID = '(?:dijo|decía|preguntó|preguntaba|respondió|contestó|replicó|exclamó|susurró|susurraba|murmuró|murmuraba|gritó|gritaba|chilló|gruñó|ordenó|añadió|explicó|insistió|insistía|protestó|repitió|repetía|suspiró|sonrió|asintió|admitió|pensó|pensaba|bostezó|rugió|comentó|advirtió|prometió|anunció|propuso|continuó|interrumpió|bramó|sollozó|balbuceó|tartamudeó|musitó|aseguró|confesó|aclaró|sentenció|cantó|cantaba|rió|rio|said|asked|replied|answered|whispered|shouted|muttered|cried|growled|added|explained|insisted|repeated|sighed|nodded|thought|exclaimed|smiled|announced|warned|promised|continued|interrupted|sobbed|stammered|confessed|mumbled|laughed|agreed|yelled|screamed|hissed|sang)';
+/** The verbs that follow what somebody has just said. */
+export const SAID = '(?:dijo|decía|preguntó|preguntaba|respondió|contestó|replicó|exclamó|susurró|susurraba|murmuró|murmuraba|gritó|gritaba|chilló|gruñó|ordenó|añadió|explicó|insistió|insistía|protestó|repitió|repetía|suspiró|sonrió|asintió|admitió|pensó|pensaba|bostezó|rugió|comentó|advirtió|prometió|anunció|propuso|continuó|interrumpió|bramó|sollozó|balbuceó|tartamudeó|musitó|aseguró|confesó|aclaró|sentenció|cantó|cantaba|rió|rio|said|asked|replied|answered|whispered|shouted|muttered|cried|growled|added|explained|insisted|repeated|sighed|nodded|thought|exclaimed|smiled|announced|warned|promised|continued|interrupted|sobbed|stammered|confessed|mumbled|laughed|agreed|yelled|screamed|hissed|sang)';
 const TITLE = '(?:[Dd]on|[Dd]oña|[Ss]eñora?|[Ss]eñorita|[Mm]aese|[Mm]aestr[oa]|[Cc]apitán|[Rr]ey|[Rr]eina|[Pp]ríncipe|[Pp]rincesa|[Cc]onde|[Cc]ondesa|[Dd]uque|[Dd]uquesa|[Dd]octora?|[Pp]rofesora?|[Ss]or|[Ff]ray|[Pp]adre|[Mm]adre|[Hh]erman[oa]|[Tt]í[oa]|[Aa]buel[oa]|[Dd]etective|[Ii]nspector|[Ss]ir|[Ll]ord|[Ll]ady|[Kk]ing|[Qq]ueen|[Pp]rince|[Pp]rincess|[Cc]aptain|[Mm]ister|[Mm]rs?\\.?|[Mm]iss|[Mm]s\\.?|[Dd]r\\.?|[Pp]rofessor|[Aa]unt|[Uu]ncle|[Bb]rother|[Ss]ister|[Ff]ather|[Mm]other)';
 const NAME = '(\\p{Lu}\\p{L}{2,}(?: (?:de |del |de la |van |von )?\\p{Lu}\\p{L}{2,}){0,2}|\\p{Lu}{1,3}-?\\p{N}{1,4})';
 const INSIDE = '(?:[Ee]n|[Hh]acia|[Dd]esde|[Ii]n|[Ii]nto|[Nn]ear|[Aa]t)';

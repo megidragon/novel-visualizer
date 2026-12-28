@@ -166,6 +166,13 @@ export const FLEETING = new Set<PoseId>(['run', 'walk', 'attack', 'cast', 'point
 const TAKES = '(?:sacó|empuñó|cogió|tomó|agarró|levantó|alzó|encendió|abrió|recogió|sostenía|llevaba|apretaba|blandió|bebió de|drew|took|grabbed|raised|lifted|lit|opened|picked up|held|holding|carried|clutched)(?: up)? (?:el|la|su|un|una|los|las|his|her|the|a|an|their)(?: \\p{L}+)? ';
 const holding = (list: string): RegExp => word(`${TAKES}(?:${list})`);
 
+const DRINK = word('taza|tazon|cuenco|copa|vaso|jarra|tetera|te|cafe|vino|licor|sake|cerveza|sopa|caldo|gachas|arroz|cup|bowl|glass|mug|teapot|tea|coffee|wine|liquor|beer|soup|broth|porridge|rice');
+/** What is in somebody's hands for a while, and nobody carries through a whole book. */
+export const PASSING: Partial<Record<HeldId, RegExp>> = {
+  cup: DRINK, bowl: DRINK, bottle: word('botella|frasco|cantimplora|calabaza|vino|licor|bottle|flask|vial|gourd|wine|liquor'), letter: word('carta|sobre|nota|papel|letter|envelope|note|paper'), candle: word('vela|candle'), torch: word('antorcha|torch'),
+  phone: word('telefono|movil|pantalla|phone|screen'), flower: word('flor|rosa|ramo|flower|rose|bouquet'),
+};
+
 export const HELD_CLUES: Clues<HeldId> = [
   [word('desenvain~|desenfundó la espada'), 'sword'],
   [holding('espada|sable|sword|blade'), 'sword'],
@@ -184,7 +191,11 @@ export const HELD_CLUES: Clues<HeldId> = [
   [holding('carta|sobre|nota|letter|note|envelope'), 'letter'],
   [holding('libro|cuaderno|diario|book|notebook|diary|journal'), 'book'],
   [holding('pergamino|mapa|plano|scroll|map'), 'scroll'],
-  [holding('copa|taza|vaso|jarra|cup|glass|mug'), 'cup'],
+  [holding('vela|candle'), 'candle'],
+  [holding('cuenco|tazón|taza|bowl|teacup'), 'bowl'],
+  [holding('copa|vaso|jarra|cup|glass|mug'), 'cup'],
+  [holding('botella|frasco|cantimplora|bottle|flask|vial'), 'bottle'],
+  [holding('pincel|pluma|bolígrafo|brush|quill|pen'), 'brush'],
   [holding('paraguas|umbrella'), 'umbrella'],
   [holding('flor|rosa|ramo|flower|rose|bouquet'), 'flower'],
   [holding('escoba|broom'), 'broom'],
@@ -199,6 +210,17 @@ export const HELD_CLUES: Clues<HeldId> = [
 /* ------------------------------------------------------------------ */
 
 const BURSTS = '(?:llenó|inundó|cegó|envolvió|brotó|estalló|iluminó|filled|flooded|burst|blinded|poured|lit up)';
+
+/** What of somebody a line looks at from very near. */
+export type DetailId = 'eyes' | 'head' | 'chest' | 'held' | 'feet';
+const DETAIL_CLUES: Clues<DetailId> = [
+  [word('colgante|collar|medallon|medalla|amuleto|talisman|relicario|broche|insignia|solapa|cuello|garganta|pecho|corazon|corazones|pendant|necklace|locket|medallion|amulet|brooch|badge|lapel|neck|throat|chest|heart'), 'chest'],
+  [word('ojo|mirada|pupila|parpado|pestaña|ceja|lagrima|eye|gaze|pupil|eyelid|eyelash|eyebrow|tear'), 'eyes'],
+  [word('labio|boca|sonrisa|mejilla|diente|rostro|cara|cicatriz|cicatrices|lip|mouth|smile|cheek|tooth|teeth|face|scar'), 'head'],
+  [word('mano|dedo|puño|palma|muñeca|anillo|guante|hand|finger|fist|palm|wrist|ring|glove'), 'held'],
+  [word('pie|bota|zapato|sandalia|tobillo|huella|foot|feet|boot|shoe|sandal|ankle|footprint'), 'feet'],
+];
+export const detailOf = (text: string): DetailId | undefined => most(DETAIL_CLUES, passage(text));
 
 export const FX_CLUES: Clues<FxId> = [
   [word('lluvia de espadas|rain of swords'), 'sword-rain'],
@@ -232,14 +254,16 @@ const THINGS: readonly [words: string, item: string, where?: 'in' | 'out'][] = [
   ['espejo|mirror', 'mirror', 'in'], ['retrato|portrait', 'portrait', 'in'], ['cuadro|lienzo|painting', 'painting', 'in'], ['caballete|easel', 'easel'], ['alfombra|rug|carpet', 'rug', 'in'], ['cortina|curtain', 'curtain', 'in'],
   ['jarron|florero|vase', 'vase', 'in'], ['globo terraqueo|globe', 'globe', 'in'], ['telescopio|catalejo|telescope', 'telescope'], ['bola de cristal|crystal ball', 'crystal-ball', 'in'],
   ['libros|montones? de libros|books', 'books', 'in'], ['pergaminos|scrolls', 'scroll-rack', 'in'], ['campana|bell', 'bell'], ['tambor|drum', 'drum'], ['piano', 'piano', 'in'], ['arpa|harp', 'harp', 'in'],
-  ['gramofono|tocadiscos|gramophone|phonograph', 'phonograph', 'in'], ['maquina de escribir|typewriter', 'typewriter', 'in'], ['ajedrez|chess', 'chessboard', 'in'], ['estatua|statue|bust', 'bust', 'in'],
+  ['gramofono|tocadiscos|gramophone|phonograph', 'phonograph', 'in'], ['maquina de escribir|typewriter', 'typewriter', 'in'], ['ajedrez|chess', 'chessboard', 'in'], ['estatua|statue', 'statue'], ['busto(?: de (?:marmol|bronce|piedra))|marble bust', 'bust', 'in'], ['balanza|weighing scale', 'scales'], ['abaco|abacus', 'abacus', 'in'],
+  ['cuenco|tazon|bowl', 'bowl', 'in'], ['taza(?! de te)|teacup|mug|cup of (?:coffee|milk)', 'cup', 'in'], ['hogaza|barra de pan|loaf|bread', 'bread', 'in'], ['pergamino(?!s)|scroll(?!s)', 'scroll', 'in'], ['carta(?!s de)|sobre lacrado|letter|envelope', 'papers', 'in'],
+  ['gotero|suero|monitor (?:cardiaco|medico)|heart monitor|iv drip', 'monitor', 'in'],
   ['calavera|craneo|skull', 'skull'], ['montones? de huesos|huesos (?:blancos|humanos|esparcidos)|pile of bones|skeletons', 'bones'], ['jaula|cage', 'cage'], ['cadenas|chains', 'chains', 'in'], ['telarana|cobweb|spiderweb', 'spiderweb', 'in'], ['lapida|tumba|gravestone|tombstone|grave', 'gravestone', 'out'],
   ['horca|gallows', 'gallows', 'out'], ['carruaje|carroza|coche de caballos|carriage', 'carriage', 'out'], ['carro|carreta|cart', 'cart', 'out'], ['carromato|caravana|wagon', 'wagon', 'out'], ['barca|bote|rowboat', 'rowboat', 'out'], ['ancla|anchor', 'anchor', 'out'],
   ['fuente(?! de )|fountain', 'fountain', 'out'], ['pozo|the well|a well', 'well-bucket', 'out'], ['valla|cerca de madera|fence', 'fence', 'out'], ['espantapajaros|scarecrow', 'scarecrow', 'out'], ['calabaza|pumpkin', 'pumpkins'], ['tronco|fallen log', 'log', 'out'],
   ['muneco de nieve|snowman|snowmen', 'snowman', 'out'], ['columpio|swing', 'swing', 'out'], ['canon|canones|cannon', 'cannon'], ['bandera|estandarte|flag|banner', 'banner'], ['coche(?! de caballos)|automovil|taxi|car', 'car', 'out'],
   ['moto|motocicleta|motorbike|motorcycle', 'motorbike', 'out'], ['bicicleta|bici|bicycle|bike', 'bicycle', 'out'], ['cabina telefonica|phone booth', 'phone-booth', 'out'], ['buzon|mailbox', 'mailbox', 'out'], ['semaforo|traffic light', 'traffic-light', 'out'],
   ['parada del? (?:autobus|bus)|bus stop', 'bus-stop', 'out'], ['televisor|television|tv', 'tv', 'in'], ['ordenador|computadora|computer', 'computer', 'in'], ['portatil|laptop', 'laptop', 'in'], ['radio', 'radio', 'in'], ['pizarra|blackboard', 'blackboard', 'in'],
-  ['bañera|bathtub', 'bathtub', 'in'], ['holograma|hologram', 'hologram'], ['armadura|suit of armou?r', 'armor-stand', 'in'], ['huevo de dragon|dragon egg', 'dragon-egg'], ['muleta|silla de ruedas|wheelchair', 'wheelchair'],
+  ['bañera|bathtub', 'bathtub', 'in'], ['holograma|hologram', 'hologram'], ['(?:panel|ventana|pantalla|interfaz|cuadricula) (?:de(?:l)? (?:luz|estado|sistema|atributos|habilidades|misiones|destino)|azul|flotante)|(?:status|system|quest) (?:window|screen|panel)', 'system-panel'], ['armadura|suit of armou?r', 'armor-stand', 'in'], ['huevo de dragon|dragon egg', 'dragon-egg'], ['muleta|silla de ruedas|wheelchair', 'wheelchair'],
   ['taza de te|tetera|teapot|tea', 'tea-set', 'in'], ['botella|(?:copa|jarra|vaso) de vino|bottle|wine', 'wine', 'in'], ['banquete|festin|feast|banquet', 'feast', 'in'], ['cristal magico|magic crystal', 'magic-crystal'],
 ];
 
@@ -248,6 +272,17 @@ const INDOORS = things(true), OUTDOORS = things(false);
 
 /** The objects a passage names, in order. */
 export const thingsIn = (text: Passage, inside: boolean): string[] => [...new Set(every(inside ? INDOORS : OUTDOORS, text))];
+
+/** People who are there without a part of their own. Only the words that say that they are present: an army may also be a memory or a threat. */
+const MANY = '(?:(?:decenas|docenas|centenares|cientos|miles) de|(?:dos|tres|cuatro|seis|sete|ocho|nove)?cient[oa]s(?: de)?|quinient[oa]s|mil|dozens of|hundreds of|thousands of|(?:two|three|four|five|six|seven|eight|nine|a) (?:hundred|thousand))';
+const HERE = '(?:con|vestid[oa]s|formad[oa]s|sentad[oa]s|apretad[oa]s|arrodillad[oa]s|en silencio|(?:que |l[oa] |l[oa]s |se )*(?:esperab|mirab|observab|gritab|llenab|rodeab|aplaud|aclamab|murmurab|apart)~|(?:who |had |were )*(?:gathered|watch~|wait~|cheer~|kneeling|standing|seated|fill~))';
+const AROUND: Clues<'crowd' | 'troops'> = [
+  [word(`${MANY} (?:soldados|guardias|guerreros|lanceros|arqueros|jinetes|soldiers|guards|warriors|archers|knights|riders) ${HERE}`), 'troops'],
+  [word(`${MANY} (?:personas|hombres|mujeres|discipulos|cultivadores|aldeanos|invitados|testigos|almas|people|men|women|disciples|villagers|guests|witnesses|souls) ${HERE}|la (?:primera|ultima) fila (?:retrocedi|grit|ri|murmur|se)~|(?:recorrio|cruzo) (?:entre )?las filas|las filas se (?:abrieron|cerraron|apartaron)|the front row (?:step|shout|laugh)~|ran through the ranks`), 'crowd'],
+  [word('(?:filas|hileras|columnas) de (?:soldados|guardias|guerreros|lanceros|arqueros)|(?:los soldados|las tropas|el ejercito) (?:marchab|avanzab|rodeab|formab|esperab)~|(?:rows|ranks|columns) of (?:soldiers|guards|warriors|archers)|the (?:soldiers|troops|army) (?:march|advanc|surround|wait|stood)~'), 'troops'],
+  [word('multitud(?! de (?!gente|personas|curios|discipul))|muchedumbre|gentio|espectadores|transeuntes|curiosos|todos los presentes|(?:gente|personas|discipulos|cultivadores|aldeanos|vecinos|invitados) (?:(?:de |a su |que l[oa]s? )?(?:alrededor|rodeaban?)|reunid[oa]s)|(?:las )?gradas (?:estaban )?(?:llenas|repletas|abarrotadas)|crowd(?! of (?!people|onlookers|disciples))|onlookers?|spectators?|bystanders?|everyone present|the audience'), 'crowd'],
+];
+export const peopleAround = (text: Passage): 'crowd' | 'troops' | undefined => first(AROUND, text);
 
 /** Buildings that can stand next to whatever the place already has. */
 export const STRUCTURE_CLUES: Clues<StructureId> = [

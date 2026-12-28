@@ -1,6 +1,7 @@
 export * from './catalog.ts';
 export * from './tolerant.ts';
 export * from './schema.ts';
+export { detailOf, type DetailId } from './clues.ts';
 export * from './blueprint.ts';
 export * from './lines.ts';
 export * from './random.ts';
