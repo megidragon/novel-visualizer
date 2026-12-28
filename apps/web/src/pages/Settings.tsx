@@ -2,6 +2,7 @@ import type { CustomProvider } from '@nv/core';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { TopBar } from '../App.tsx';
 import { SKINS, skinVars } from '../look/skins.ts';
+import { TokenField } from '../parts/agent.tsx';
 import { KeyField, ModelFields } from '../parts/ai.tsx';
 import { Button, Progress, Switch } from '../parts/controls.tsx';
 import { api } from '../api.ts';
@@ -48,6 +49,13 @@ export function SettingsPage(): ReactNode {
               {own && <Button kind="quiet" icon="trash" onClick={() => { if (confirm(`¿Quitar «${own.name}»? Los libros que lo usan pasarán a la IA de Ajustes.`)) void removeProvider(own.id); }}>Quitarlo</Button>}
             </div>
           )}
+        </section>
+
+        <section>
+          <h2>Tu token para agentes</h2>
+          <p>Con él, tu Claude Code, tu Codex u otro agente dirige capítulos desde tu equipo, con tu plan. Elige «{providers.find(p => p.id === 'agent')?.label}» aquí o en un libro, y dale a tu agente el token y la documentación.</p>
+          <TokenField manage />
+          <p className="hint">Es solo tuyo y sirve para todos los libros que dirija un agente. No abre los ajustes ni las claves. No lo compartas: si alguien lo ha visto, genera otro. Con esta opción, los capítulos no se dirigen por delante.</p>
         </section>
 
         <section>

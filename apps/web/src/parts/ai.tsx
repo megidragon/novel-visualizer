@@ -8,7 +8,7 @@ const LEVELS: Record<Effort, string> = { low: 'Bajo: más rápido y barato', med
 
 /** Which model of that AI, and how much it thinks. */
 export function ModelFields({ director, status, onChange }: { director: Director; status: ProviderStatus | undefined; onChange: (change: Partial<Director>) => void }): ReactNode {
-  if (director.provider === 'none' || !status) return null;
+  if (director.provider === 'none' || director.provider === 'agent' || !status) return null;
   // Not every model has the three levels, and what is shown is what it is going to do.
   const has = status.efforts?.[director.model || status.models[0]] ?? EFFORTS, effort = status.effort ? nearestEffort(director.effort, has) : null;
   return (

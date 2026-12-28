@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { TopBar } from '../App.tsx';
 import { SKINS, skinVars } from '../look/skins.ts';
+import { AgentNews, TokenField } from '../parts/agent.tsx';
 import { KeyField, ModelFields } from '../parts/ai.tsx';
 import { Button, Icon, IconButton, Progress, Select } from '../parts/controls.tsx';
 import { Cover } from '../parts/Cover.tsx';
@@ -71,6 +72,12 @@ function Head({ book }: { book: BookInfo }): ReactNode {
         <p className="head-logline">{bible?.logline || `${count(book.words)} palabras en ${book.chapters.length === 1 ? 'un capítulo' : `${count(book.chapters.length)} capítulos`}. Verla entera llevaría unas ${span((book.words / 150) * 60)}.`}</p>
         {done !== -1 ? (
           <div className="row"><Button kind="main" icon="play" onClick={() => void navigate(`/ver/${book.id}/${start + 1}`)}>{mark && (mark.chapter || mark.scene || mark.beat) ? 'Seguir viendo' : 'Ver desde el principio'}</Button></div>
+        ) : busy !== -1 && book.agent ? (
+          <div className="head-busy">
+            <AgentNews book={book} />
+            <Progress value={book.chapters[busy].progress || undefined} label="Dirigiendo" />
+            <div className="row"><Button onClick={toDesk}>Ver el token y la documentación</Button><Button kind="quiet" onClick={() => void attempt(api.stop(book.id, busy))}>Parar</Button></div>
+          </div>
         ) : busy !== -1 ? (
           <div className="head-busy" role="status">
             <p>{book.surveying ? 'Leyendo una muestra del libro para decidir cómo se ve…' : 'Repartiendo el primer capítulo en escenas…'}</p>
@@ -82,8 +89,8 @@ function Head({ book }: { book: BookInfo }): ReactNode {
             <div className="row"><Button kind="main" disabled={book.index.progress !== undefined} onClick={() => void attempt(api.direct(book.id, 0))}>Empezar a dirigir</Button></div>
             {director && (
               <p className="head-who">
-                {director.provider === 'none' ? 'Sin IA: el motor improvisará con lo que reconozca en el texto.' : `Dirige ${director.status?.label ?? 'una IA que ya no está'}${director.model ? ` (${director.model})` : ''}.`}
-                {director.status && !director.status.ready && <strong> {director.status.detail}.</strong>} <a href={`#${DESK}`} onClick={e => { e.preventDefault(); document.getElementById(DESK)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>Cambiar</a>
+                {director.provider === 'none' ? 'Sin IA: el motor improvisará con lo que reconozca en el texto.' : director.provider === 'agent' ? 'Dirige tu Claude Code o tu Codex, con tu token.' : `Dirige ${director.status?.label ?? 'una IA que ya no está'}${director.model ? ` (${director.model})` : ''}.`}
+                {director.status && !director.status.ready && <strong> {director.status.detail}.</strong>} <a href={`#${DESK}`} onClick={e => { e.preventDefault(); toDesk(); }}>Cambiar</a>
               </p>
             )}
           </>
@@ -120,6 +127,7 @@ function ArtDirection({ book, bible }: { book: BookInfo; bible: Bible }): ReactN
 /* ------------------------------------------------------------------ */
 
 const DESK = 'quien-dirige';
+const toDesk = (): void => document.getElementById(DESK)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
 /** Where this list of chapters comes from, and whether it can be trusted. */
 function origin({ index, chapters }: BookInfo): string {
@@ -158,6 +166,8 @@ function Desk({ book }: { book: BookInfo }): ReactNode {
           <ModelFields director={director} status={director.status} onChange={choose} />
         </div>
         {director.status && !director.status.ready && <p className="desk-trouble" role="alert">{director.status.detail}.</p>}
+        {director.provider === 'agent' && <TokenField book={book.id} />}
+        {book.agent && <div className="desk-agent"><AgentNews book={book} /></div>}
         {!director.status?.ready && <KeyField key={director.provider} status={director.status} />}
         <p className="hint">
           {book.director ? 'Elegida solo para este libro. ' : 'Es la de Ajustes. Lo que cambies aquí vale solo para este libro. '}

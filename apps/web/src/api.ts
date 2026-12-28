@@ -42,6 +42,11 @@ export const api = {
   changePassword: (password: string, next: string) => call<SessionInfo>('PUT', '/session/password', { password, next }),
   /** It only goes in one direction: what comes back is whether there is one. Null forgets it. */
   setKey: (provider: ProviderId, key: string | null) => call<void>(key === null ? 'DELETE' : 'PUT', `/keys/${provider}`, key === null ? undefined : { key }),
+  /** What the agent of whoever is in needs to work here. */
+  token: () => call<{ token: string | null }>('GET', '/token'),
+  /** The one before is worth nothing from then on. */
+  makeToken: () => call<{ token: string | null }>('POST', '/token'),
+  dropToken: () => call<{ token: string | null }>('DELETE', '/token'),
   state: () => call<AppState>('GET', '/state'),
   settings: (change: Partial<Settings>) => call<Settings>('PUT', '/settings', change),
   /** Adds a service, or changes the one with that id. */

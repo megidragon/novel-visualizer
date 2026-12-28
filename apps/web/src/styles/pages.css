@@ -87,6 +87,7 @@
 .desk-link { padding: 0; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
 .desk-trouble { margin-top: 12px; max-width: 66ch; font-size: 0.95rem; font-weight: 600; overflow-wrap: anywhere; }
 .desk-index .row { margin-top: 16px; }
+.desk-agent { margin-top: 16px; max-width: 66ch; }
 .desk-looking { display: grid; justify-items: start; gap: 12px; margin-top: 16px; }
 .desk-looking .progress { width: 100%; }
 .desk-order { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 22px; border-top: 1px solid var(--line); }
@@ -186,6 +187,13 @@
 .own { display: grid; gap: 16px; padding: clamp(16px, 2.4vw, 24px); border-radius: min(var(--radius), 14px); background: color-mix(in oklab, var(--ink) 4%, var(--paper)); }
 .key { display: grid; gap: 12px; max-width: 540px; }
 .desk .key { margin-top: 12px; }
+.token { display: grid; gap: 12px; max-width: 540px; }
+.desk .token { margin-top: 16px; }
+.token .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.token a { text-decoration: none; }
+.token-line { display: flex; align-items: center; gap: 2px; }
+.token-line input { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.token-line input[type='text'] { font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
 .key > p:not(.hint) { font-weight: 550; }
 .voices li + li { margin-top: 4px; }
 

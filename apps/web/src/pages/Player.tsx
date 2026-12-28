@@ -69,6 +69,7 @@ function Foyer({ book, chapter, info, loading, failed }: { book: BookInfo; chapt
   const say = failed ? 'Este navegador no puede abrir el escenario: necesita WebGL 2.'
     : loading !== null ? 'Preparando el escenario'
       : info.status === 'error' ? info.error
+        : book.agent ? (book.agent.seen ? 'Tu agente lo está dirigiendo. Empezará en cuanto haya algo que ver.' : 'Falta tu agente. En la página del libro están el token y la documentación que necesita.')
         : book.surveying ? 'Eligiendo cómo se ve el libro'
           : working ? 'Dirigiendo las primeras escenas. Empezará en cuanto haya algo que ver.'
             : 'Este capítulo todavía no está dirigido.';
@@ -142,7 +143,7 @@ function Playing({ stage, book, chapter, info, scenes, art, setArt }: PlayingPro
 
   return (
     <div ref={frameRef} className="player-frame">
-      {show && <Watching {...{ show, stage, book, chapter, info, scenes, art, setArt, picking, setPicking, width, height }} ambience={ambience} ahead={settings?.ahead ?? false} leave={() => navigate(`/libro/${book.id}`)} />}
+      {show && <Watching {...{ show, stage, book, chapter, info, scenes, art, setArt, picking, setPicking, width, height }} ambience={ambience} ahead={Boolean(settings?.ahead) && (book.director ?? settings)?.provider !== 'agent'} leave={() => navigate(`/libro/${book.id}`)} />}
     </div>
   );
 }
@@ -201,7 +202,7 @@ function Watching({ show, stage, book, chapter, info, scenes, art, setArt, picki
 
   useEffect(() => bookmarks.set(book.id, { chapter, scene: state.scene, beat: state.beat }), [book.id, chapter, state.scene, state.beat]);
 
-  // While one chapter is watched, the next one is being made.
+  // While one chapter is watched, the next one is being made, unless someone has to go and call an agent for it.
   useEffect(() => {
     if (ahead && state.playing && next?.status === 'idle' && !next.scenes.length && !more) void api.direct(book.id, chapter + 1).catch(() => undefined);
   }, [ahead, state.playing, next, more, book.id, chapter]);
