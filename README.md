@@ -38,21 +38,21 @@ Se elige en **Ajustes**, con su modelo y su esfuerzo, y se puede cambiar en cual
 | Opción | Qué necesita | A tener en cuenta |
 |---|---|---|
 | **Claude Code** | El comando `claude` instalado y con la sesión iniciada | Usa tu plan, sin claves |
-| **API de Claude** | `ant auth login`, o `ANTHROPIC_API_KEY` en `.env` | Se paga por uso |
+| **API de Claude** | `ant auth login`, o una clave | Se paga por uso |
 | **ChatGPT** | [Codex](https://developers.openai.com/codex) instalado y con la sesión iniciada, o `CODEX_API_KEY` en `.env` | Usa tu plan de ChatGPT |
 | **Gemini** | [Antigravity CLI](https://antigravity.google/docs/cli/headless) (`agy`) o [Gemini CLI](https://geminicli.com) (`gemini`) con la sesión iniciada, o `GEMINI_API_KEY` en `.env` | Las cuentas personales de Google [ya no funcionan en Gemini CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli). La clave solo vale con Gemini CLI |
 | **Grok** | [Grok Build](https://docs.x.ai/build/overview) (`grok`) con la sesión iniciada, o `XAI_API_KEY` en `.env` | Usa tu cuenta de xAI |
-| **OpenRouter** | `OPENROUTER_API_KEY` en `.env` | Sirve cualquiera de sus modelos. Sin elegir, DeepSeek V4.1 Flash |
-| **LM Studio** | Un modelo cargado y su servidor activo | El libro no sale de tu equipo. Cárgalo con 16.000 tokens de contexto o más; a partir de 24.000 recibe instrucciones más completas |
+| **OpenRouter** | Una clave | Sirve cualquiera de sus modelos. Sin elegir, DeepSeek V4.1 Flash |
+| **LM Studio** | Un modelo cargado y su servidor activo, y una clave si la pide | El libro no sale de tu equipo. Cárgalo con 16.000 tokens de contexto o más; a partir de 24.000 recibe instrucciones más completas |
 | **Uno tuyo** | La dirección de un servicio compatible con la API de OpenAI y el nombre de un modelo | Se añade en Ajustes. Vale para servicios de internet o de tu red, como Ollama |
 | **Sin IA** | Nada | Dirige por palabras clave: es inmediato y más limitado |
 
-Si tu servicio pide clave, se escribe en `.env` con el nombre que muestra Ajustes: para «Mi servidor» es `AI_KEY_MI_SERVIDOR`. Las claves nuevas valen al pulsar «Volver a comprobar», sin reiniciar.
+Las claves de la API de Claude, OpenRouter, LM Studio y los servicios que añadas se escriben en la propia página, al elegir esa IA. Se comprueban al guardarlas, valen al momento y no se vuelven a mostrar. Quedan en `library/keys.json`, sin cifrar, igual que en un `.env`. También puedes ponerlas en [.env](.env.example), y si una está en los dos sitios manda la de la página.
 
 Para entrar en la API de Claude sin crear una clave:
 
 ```sh
-ant auth login   # o pon ANTHROPIC_API_KEY en .env. CLI «ant»: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+ant auth login   # o escribe una clave en Ajustes. CLI «ant»: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
 En Windows, si instalas `ant` dentro de WSL, la aplicación solo encontrará esa sesión si también se ejecuta ahí. Si no, usa la clave.
@@ -132,12 +132,26 @@ El **Taller** de la aplicación sirve para probar cualquier combinación de pers
 
 La configuración es opcional y está explicada en [.env.example](.env.example).
 
+## Usuarios
+
+En tu equipo no hace falta entrar con usuario. En cuanto creas uno, la aplicación pide usuario y contraseña a todo el mundo:
+
+```sh
+npm run user -- ana            # crea a «ana» o cambia su contraseña
+npm run user                   # quién puede entrar
+npm run user -- --remove ana   # la quita
+```
+
+La contraseña se pide aparte y no se ve al escribirla. No hace falta reiniciar. Quien entra puede cambiar la suya y cerrar la sesión en Ajustes. Todos los usuarios comparten la misma biblioteca, las mismas claves y los mismos ajustes.
+
+Para publicarla en internet, ponla detrás de un proxy con HTTPS, como nginx, y escribe su dirección en `PUBLIC_URL`. Así nadie entra sin usuario, ni siquiera antes de crear el primero. El proxy debe conservar la cabecera `Host` y poner la dirección de cada visita en `X-Forwarded-For`: con ella se frena a quien prueba contraseñas.
+
 ## Privacidad
 
 - Los libros, las escenas y las voces se guardan en `library/`, en tu equipo.
 - Solo sale el texto que se manda a la IA que hayas elegido. Con LM Studio o sin IA no sale nada.
 - Los programas de otras empresas, como Codex o Grok Build, pueden guardar su propio historial de lo que se les pide.
-- El servidor solo atiende a este equipo, salvo que cambies `HOST` o pongas su dirección en `PUBLIC_URL`. No pide contraseña: si lo publicas en internet, debe pedirla el proxy que tenga delante.
+- El servidor solo atiende a este equipo, salvo que cambies `HOST` o pongas su dirección en `PUBLIC_URL`. De las contraseñas solo se guarda una huella de la que no se pueden sacar.
 - Cuando lee el navegador, se usa una voz instalada en el equipo. Si no hay ninguna de ese idioma, el navegador puede recurrir a una en línea.
 
 ## Antes y después
